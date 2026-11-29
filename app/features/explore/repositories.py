@@ -19,9 +19,32 @@ def _parse_date(value):
         return None
 
 
+def _normalize_tags(tags):
+    """Return a clean list of tags from a list or a comma-separated string."""
+    if not tags:
+        return []
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    return [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip()]
+
+
 class ExploreRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
+
+    def available_tags(self):
+        """Return the sorted distinct tags of published datasets, for the tag selector."""
+        rows = (
+            DSMetaData.query.with_entities(DSMetaData.tags)
+            .filter(DSMetaData.dataset_doi.isnot(None))
+            .filter(DSMetaData.tags.isnot(None))
+            .all()
+        )
+        unique = {}
+        for (raw,) in rows:
+            for tag in _normalize_tags(raw):
+                unique.setdefault(tag.lower(), tag)
+        return sorted(unique.values(), key=str.lower)
 
     def filter(
         self,
@@ -71,6 +94,7 @@ class ExploreRepository(BaseRepository):
             if matching_type is not None:
                 datasets = datasets.filter(DSMetaData.publication_type == matching_type.name)
 
+        tags = _normalize_tags(tags)
         if tags:
             datasets = datasets.filter(or_(*(DSMetaData.tags.ilike(f"%{tag}%") for tag in tags)))
 

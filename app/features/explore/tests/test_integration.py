@@ -131,3 +131,40 @@ def test_search_without_a_json_body_behaves_like_an_unfiltered_search(test_app, 
         "Car Configurator",
         "Smart Home",
     ]
+
+
+def test_explore_page_offers_author_date_and_tag_filters(test_app, test_client):
+    _seed_corpus(test_app)
+    response = test_client.get("/explore")
+    assert response.status_code == 200
+    for field in (b'name="author"', b'name="date_from"', b'name="date_to"', b'name="tags"'):
+        assert field in response.data
+    for tag in (b"automotive", b"finance", b"home", b"iot"):
+        assert b'<option value="' + tag + b'">' in response.data
+
+
+def test_search_filters_by_author(test_app, test_client):
+    _seed_corpus(test_app)
+    response = test_client.post("/explore", json={"author": "bob"})
+    assert [dataset["title"] for dataset in response.get_json()] == ["Car Configurator"]
+
+
+def test_search_filters_by_date_range(test_app, test_client):
+    _seed_corpus(test_app)
+    response = test_client.post("/explore", json={"date_from": "2024-02-01", "date_to": "2024-02-01"})
+    assert [dataset["title"] for dataset in response.get_json()] == ["Car Configurator"]
+
+
+def test_search_filters_by_several_tags(test_app, test_client):
+    _seed_corpus(test_app)
+    response = test_client.post("/explore", json={"tags": ["iot", "finance"]})
+    assert [dataset["title"] for dataset in response.get_json()] == ["Home Banking", "Smart Home"]
+
+
+def test_search_combines_filters(test_app, test_client):
+    _seed_corpus(test_app)
+    payload = {"query": "home", "author": "carol", "tags": ["finance"], "date_from": "2024-03-01"}
+    response = test_client.post("/explore", json=payload)
+    assert [dataset["title"] for dataset in response.get_json()] == ["Home Banking"]
+    payload["date_from"] = "2024-04-01"
+    assert test_client.post("/explore", json=payload).get_json() == []
