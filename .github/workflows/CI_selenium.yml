@@ -1,0 +1,115 @@
+#
+# EvalHub - Selenium
+#
+# Browser end-to-end tests. They are slower than the unit suite, so they run
+# when work is integrated into trunk or delivered to main (or on demand).
+# The app runs on the runner against a seeded MariaDB, and Chrome runs in a
+# Selenium container that reaches it through host.docker.internal.
+#
+
+name: Selenium
+
+on:
+  push:
+    branches: [trunk, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    env:
+      MARIADB_ROOT_PASSWORD: uvlhub_root_password
+      MARIADB_DATABASE: uvlhubdb
+      MARIADB_TEST_DATABASE: uvlhubdb_test
+      MARIADB_USER: uvlhub_user
+      MARIADB_PASSWORD: uvlhub_password
+      MARIADB_HOSTNAME: 127.0.0.1
+      MARIADB_PORT: 3306
+      FLASK_APP_NAME: EvalHub
+      FLASK_ENV: development
+      SECRET_KEY: ci-only-secret-key
+      SELENIUM_GRID_URL: http://localhost:4444
+      SELENIUM_TARGET_URL: http://host.docker.internal:5000
+
+    services:
+      mariadb:
+        image: mariadb:12.0.2
+        env:
+          MARIADB_ROOT_PASSWORD: ${{ env.MARIADB_ROOT_PASSWORD }}
+          MARIADB_DATABASE: ${{ env.MARIADB_DATABASE }}
+          MARIADB_USER: ${{ env.MARIADB_USER }}
+          MARIADB_PASSWORD: ${{ env.MARIADB_PASSWORD }}
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mariadb-admin ping -u root -p$MARIADB_ROOT_PASSWORD"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      chrome:
+        image: selenium/standalone-chrome:latest
+        ports:
+          - 4444:4444
+        options: >-
+          --shm-size=2g
+          --add-host=host.docker.internal:host-gateway
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e ./rosemary
+
+      - name: Migrate and seed the database
+        run: |
+          echo "WORKING_DIR=$GITHUB_WORKSPACE/" >> "$GITHUB_ENV"
+          export WORKING_DIR="$GITHUB_WORKSPACE/"
+          flask --app app db upgrade
+          rosemary db:seed -y
+
+      - name: Start the application
+        run: |
+          nohup flask --app app run --host=0.0.0.0 --port=5000 > flask.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:5000/ > /dev/null && echo "App is up" && exit 0
+            sleep 2
+          done
+          echo "::error::The application did not start"
+          cat flask.log
+          exit 1
+
+      - name: Wait for the Selenium grid
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:4444/status | grep -q '"ready": *true' && echo "Grid is ready" && exit 0
+            sleep 2
+          done
+          echo "::error::The Selenium grid did not become ready"
+          exit 1
+
+      - name: Run Selenium tests
+        run: pytest app/features/ -m e2e -v
+
+      - name: Show application log
+        if: failure()
+        run: tail -n 200 flask.log
