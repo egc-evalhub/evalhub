@@ -1,0 +1,38 @@
+#
+# EvalHub - Branch flow
+#
+# main only receives deliveries merged from trunk. This check fails when main
+# contains a non-merge commit that is not already in trunk, i.e. when work was
+# committed or merged into main without going through trunk first.
+#
+
+name: Branch Flow
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  main-from-trunk:
+    name: main only contains work from trunk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check main against trunk
+        run: |
+          outside=$(git rev-list --no-merges origin/main --not origin/trunk)
+          if [ -n "$outside" ]; then
+            echo "::error::main has commits that are not in trunk. Merge them into trunk first."
+            git log --no-walk --format='  %h %s (%an)' $outside
+            exit 1
+          fi
+          echo "Every commit in main comes from trunk"
