@@ -1,47 +1,51 @@
-# ----------------------------------------------------------------------------
-# Python Lint Workflow
-# This workflow runs linting and code style checks on every push and pull request.
-# It ensures the codebase follows PEP8, Black formatting, and import ordering standards.
-# ----------------------------------------------------------------------------
+#
+# EvalHub - Python Lint
+#
+# Runs flake8, black and isort on every push. The tool versions are read from
+# requirements.txt so the CI checks exactly what developers run locally.
+#
 
 name: Python Lint
 
 on:
-  # Trigger on every push to any branch
   push:
-  # Trigger on every pull request (opened, updated, or synchronized)
-  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
 
     steps:
-      
-      # Step 1: Checkout the repository code
       - name: Checkout
         uses: actions/checkout@v5
 
-      # Step 2: Set up Python environment (3.13 — splent_framework requires it)
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements.txt
 
-      # Step 3: Install linting and formatting tools
-      - name: Install Dependencies
+      - name: Install pinned lint tools
         run: |
           python -m pip install --upgrade pip
-          pip install flake8 flake8-pyproject black isort
+          grep -iE '^(black|flake8|flake8-pyproject|isort)==' requirements.txt > lint-requirements.txt
+          cat lint-requirements.txt
+          pip install -r lint-requirements.txt
 
-      # Step 4: Run flake8 for PEP8 linting
       - name: Lint with flake8
         run: flake8 app rosemary
 
-      # Step 5: Verify code formatting with Black
       - name: Check formatting with black
         run: black --check app rosemary
 
-      # Step 6: Verify import ordering with isort
       - name: Check import order with isort
         run: isort --check-only app rosemary
