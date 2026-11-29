@@ -1,24 +1,42 @@
-# ----------------------------------------------------------------------------
-# Commits Syntax Checker Workflow
-# This workflow validates commit messages against the Conventional Commits specification.
-# It runs on every push and pull request to ensure consistent commit history.
-# ----------------------------------------------------------------------------
+#
+# EvalHub - Commits
+#
+# Checks every commit introduced by a push: Conventional Commits header and a
+# reference to an existing issue, e.g. "feat: add tag filter (#32)".
+# build, ci and chore commits may omit the issue. Merge commits are skipped.
+#
 
 name: Commits Syntax Checker
 
 on:
-  # Trigger the workflow on every push to any branch
   push:
-  # Trigger the workflow on every pull request (opened, synchronized, or updated)
-  pull_request:
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
-    name: Conventional Commits
+    name: Conventional Commits with issue reference
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
 
     steps:
-      
-      # Step to validate commit messages following the Conventional Commits standard
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
       - name: Validate commit messages
-        uses: webiny/action-conventional-commits@v1.3.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/check_commits.py
