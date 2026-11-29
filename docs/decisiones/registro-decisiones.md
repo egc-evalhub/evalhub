@@ -32,6 +32,26 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
 - **Propuesta:** centralizar documentos bajo `docs/`, separar plantillas de actas celebradas y mantener referencias a GitHub Issues.
 - **Pendiente:** revisión del equipo e integración según EGCFlow.
 
+### PROP-003 — Integración continua alineada con EGCFlow
+- **Fecha:** 29/11/2026.
+- **Responsable:** Iván (calidad y DevOps).
+- **Contexto:** los workflows heredados de UVLHub solo ejecutaban los tests en `main`, mientras que el equipo integra en `trunk` sin Pull Requests (DEC-003), y además publicaban una imagen y un despliegue que EvalHub no utiliza.
+- **Propuesta:** ejecutar las comprobaciones en cada push y escalarlas según la rama:
+
+  | Rama | Commits | Lint | Pytest | Selenium | Flujo de ramas |
+  |---|---|---|---|---|---|
+  | Ramas de tarea (`feature/*`, `docs/*`, `fix/*`…) | ✓ | ✓ | ✓ | — | — |
+  | `trunk` | ✓ | ✓ | ✓ | — | — |
+  | `main` | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `ci/*` (cambios del propio pipeline) | ✓ | ✓ | ✓ | ✓ | — |
+
+  - **Commits:** Conventional Commits y referencia `(#N)` a una issue existente. Los tipos `build`, `ci` y `chore` pueden omitirla y los commits de merge no se comprueban. Si se cita una Feature con subissues, el check avisa y propone las Tasks correspondientes, de acuerdo con DEC-005 y DEC-006.
+  - **Lint y Pytest:** usan las versiones fijadas en `requirements.txt` y publican la cobertura en el resumen de la ejecución.
+  - **Selenium:** al ser la comprobación más lenta, se ejecuta en las entregas a `main`, en las ramas `ci/*` y bajo demanda desde la pestaña Actions.
+  - **Flujo de ramas:** falla si `main` contiene un commit que no procede de `trunk`.
+  - Se eliminan los workflows de despliegue heredados (Docker Hub y webhook).
+- **Pendiente:** ratificación del equipo.
+
 ## Acuerdos del 29/11/2026
 
 ### DEC-005 — Descomposición de Features en tareas atómicas
