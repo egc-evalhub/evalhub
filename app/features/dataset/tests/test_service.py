@@ -218,3 +218,17 @@ def test_build_download_archive_yields_an_empty_zip_when_nothing_was_uploaded(
         with ZipFile(os.path.join(tmp_dir, zip_name)) as archive:
             assert archive.namelist() == []
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_feature_model_form_reads_the_uvl_version_sent_by_the_upload_page(test_app, clean_database):
+    """The upload page posts ``feature_models-<n>-version``; it used to post ``uvl_version`` and was lost."""
+    from werkzeug.datastructures import MultiDict
+
+    from app.features.dataset.forms import DataSetForm
+
+    with test_app.test_request_context("/dataset/upload", method="POST"):
+        form = DataSetForm(
+            formdata=MultiDict({"feature_models-0-uvl_filename": "a.uvl", "feature_models-0-version": "1.5"}),
+            meta={"csrf": False},
+        )
+        assert form.feature_models[0].get_fmmetadata()["uvl_version"] == "1.5"
