@@ -6,6 +6,7 @@ instead of persisted rows.
 """
 
 import hashlib
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from app.features.dataset.forms import DataSetForm
 from app.features.dataset.models import DataSet, PublicationType
 from app.features.dataset.services import SizeService, calculate_checksum_and_size
+from app.features.dataset.validators import validate_jsonl
 
 pytestmark = pytest.mark.unit
 
@@ -94,3 +96,80 @@ def test_files_and_sizes_are_aggregated_across_feature_models():
 def test_publication_type_none_is_the_documented_default_value():
     assert PublicationType.NONE.value == "none"
     assert PublicationType("article") is PublicationType.JOURNAL_ARTICLE
+
+
+def test_validate_jsonl_accepts_required_and_optional_fields():
+    content = (
+        b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+        b'{"id":"case-2","input":"Other","expected_output":"Result","category":"optional"}\n'
+    )
+
+    assert validate_jsonl(content, "valid.jsonl") == []
+
+
+@pytest.mark.parametrize(
+    "content, expected_error",
+    [
+        (b"\xff", "invalid UTF-8 encoding"),
+        (b"", "file is empty"),
+        (b"\n", "line 1: empty lines are not allowed"),
+        (b"not-json\n", "line 1: invalid JSON"),
+        (b"[1, 2, 3]\n", "line 1: each line must contain a JSON object"),
+        (b'{"id":"case-1","input":"Question"}\n', "missing required fields: expected_output"),
+    ],
+)
+def test_validate_jsonl_reports_file_and_line(content, expected_error):
+    errors = validate_jsonl(content, "invalid.jsonl")
+
+    assert len(errors) == 1
+    assert errors[0].startswith("invalid.jsonl:")
+    assert expected_error in errors[0]
+
+
+@pytest.mark.parametrize(
+    "field, value, expected_error",
+    [
+        ("id", True, "field 'id' must be a string or integer"),
+        ("input", 123, "field 'input' must be a string"),
+        ("expected_output", ["answer"], "field 'expected_output' must be a string"),
+    ],
+)
+def test_validate_jsonl_rejects_invalid_required_field_types(field, value, expected_error):
+    record = {"id": "case-1", "input": "Question", "expected_output": "Answer"}
+    record[field] = value
+
+    errors = validate_jsonl((json.dumps(record) + "\n").encode(), "types.jsonl")
+
+    assert errors == [f"types.jsonl: line 1: {expected_error}"]
+
+
+def test_validate_jsonl_rejects_duplicate_ids_across_files():
+    seen_ids = {}
+
+    assert (
+        validate_jsonl(
+            b'{"id":1,"input":"Question","expected_output":"Answer"}\n',
+            "first.jsonl",
+            seen_ids,
+        )
+        == []
+    )
+
+    errors = validate_jsonl(
+        b'{"id":1,"input":"Other","expected_output":"Result"}\n',
+        "second.jsonl",
+        seen_ids,
+    )
+
+    assert errors == ["second.jsonl: line 1: duplicate id 1 (first seen in first.jsonl at line 1)"]
+
+
+def test_validate_jsonl_rejects_duplicate_ids_within_one_file():
+    content = (
+        b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+        b'{"id":"case-1","input":"Other","expected_output":"Result"}\n'
+    )
+
+    errors = validate_jsonl(content, "duplicates.jsonl")
+
+    assert errors == ["duplicates.jsonl: line 2: duplicate id 'case-1' (first seen in duplicates.jsonl at line 1)"]
