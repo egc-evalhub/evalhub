@@ -26,11 +26,29 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
 ### PROP-001 — Subdivisión de WI-newdataset
 - **Referencia:** Issues del equipo #6–#11.
 - **Propuesta:** dividir el trabajo en arquitectura, modelos, validación JSONL, interfaz, exploración y pruebas.
-- **Pendiente:** confirmar reparto y equilibrar especialmente la carga de Iván.
+- **Resultado:** ratificada el 29/11/2026 y ampliada mediante DEC-005.
 
 ### PROP-002 — Estructura documental
 - **Propuesta:** centralizar documentos bajo `docs/`, separar plantillas de actas celebradas y mantener referencias a GitHub Issues.
 - **Pendiente:** revisión del equipo e integración según EGCFlow.
+
+## Acuerdos del 29/11/2026
+
+### DEC-005 — Descomposición de Features en tareas atómicas
+- **Fecha:** 29/11/2026.
+- **Fuente:** reunión de reparto de tareas del equipo.
+- **Contenido:** mantener las incidencias #1–#6 como Features y dividir su ejecución en subissues de tipo Task. El reparto queda reflejado en `docs/planificacion/reparto-tareas.md` y en GitHub Projects.
+- **Justificación:** facilitar la asignación, el seguimiento y la revisión de unidades de trabajo con un alcance concreto.
+- **Consecuencias:** cada Task debe poder desarrollarse y comprobarse de forma independiente; la Feature agrupa el progreso de sus subissues.
+- **Estado:** vigente.
+
+### DEC-006 — Separación de vistas del GitHub Project
+- **Fecha:** 29/11/2026.
+- **Fuente:** reunión de reparto de tareas del equipo.
+- **Contenido:** la vista Backlog muestra `type:Task` y la vista Roadmap muestra `type:Feature`. Ambas conservan los estados `ToDo`, `In progress`, `In review` y `Done` definidos en el acta fundacional.
+- **Justificación:** evitar mezclar las incidencias generales con las tareas ejecutables sin alterar el flujo de estados acordado.
+- **Consecuencias:** los cambios de estado se realizan sobre los mismos elementos del proyecto y se reflejan en todas las vistas aplicables.
+- **Estado:** vigente.
 
 ## Plantilla para nuevas decisiones
 
