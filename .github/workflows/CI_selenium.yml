@@ -37,6 +37,9 @@ jobs:
       FLASK_APP_NAME: EvalHub
       FLASK_ENV: development
       SECRET_KEY: ci-only-secret-key
+      # The rosemary console script does not put the repository on sys.path,
+      # and the seeders are imported as app.features.<module>.seeders.
+      PYTHONPATH: ${{ github.workspace }}
       SELENIUM_GRID_URL: http://localhost:4444
       SELENIUM_TARGET_URL: http://host.docker.internal:5000
 
