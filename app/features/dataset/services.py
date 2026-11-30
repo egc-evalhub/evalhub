@@ -19,6 +19,7 @@ from app.features.dataset.repositories import (
     DSViewRecordRepository,
 )
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
+from app.features.hubfile.models import FileType
 from app.features.hubfile.repositories import (
     HubfileDownloadRecordRepository,
     HubfileRepository,
@@ -120,7 +121,13 @@ class DataSetService(BaseService):
                 checksum, size = calculate_checksum_and_size(file_path)
 
                 file = self.hubfilerepository.create(
-                    commit=False, name=uvl_filename, checksum=checksum, size=size, feature_model_id=fm.id
+                    commit=False,
+                    name=uvl_filename,
+                    checksum=checksum,
+                    size=size,
+                    data_set_id=dataset.id,
+                    feature_model_id=fm.id,
+                    file_type=FileType.UVL,
                 )
                 fm.files.append(file)
             self.repository.session.commit()

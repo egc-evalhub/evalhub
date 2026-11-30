@@ -6,7 +6,16 @@ from flask_login import current_user
 from splent_framework.repositories.BaseRepository import BaseRepository
 from sqlalchemy import desc
 
-from app.features.dataset.models import Author, DataSet, DOIMapping, DSDownloadRecord, DSMetaData, DSViewRecord
+from app.features.dataset.models import (
+    Author,
+    DataSet,
+    DataSetType,
+    DOIMapping,
+    DSDownloadRecord,
+    DSMetaData,
+    DSViewRecord,
+    EvalMetaData,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +67,14 @@ class DSViewRecordRepository(BaseRepository):
         )
 
 
+class EvalMetaDataRepository(BaseRepository):
+    def __init__(self):
+        super().__init__(EvalMetaData)
+
+    def get_by_dataset(self, dataset_id: int) -> Optional[EvalMetaData]:
+        return self.model.query.filter_by(data_set_id=dataset_id).first()
+
+
 class DataSetRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
@@ -100,6 +117,9 @@ class DataSetRepository(BaseRepository):
 
     def count_for_user(self, user_id: int) -> int:
         return self.model.query.filter(DataSet.user_id == user_id).count()
+
+    def count_by_type(self, dataset_type: DataSetType) -> int:
+        return self.model.query.filter(DataSet.dataset_type == dataset_type).count()
 
     def latest_synchronized(self):
         return (

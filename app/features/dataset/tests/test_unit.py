@@ -78,11 +78,12 @@ def test_get_zenodo_url_points_at_the_deposition_record():
     assert DataSet.get_zenodo_url(dataset) == "https://zenodo.org/record/42"
 
 
-def test_files_and_sizes_are_aggregated_across_feature_models():
+def test_files_and_sizes_are_aggregated_from_the_dataset_files():
     dataset = SimpleNamespace(
-        feature_models=[
-            SimpleNamespace(files=[SimpleNamespace(size=100), SimpleNamespace(size=200)]),
-            SimpleNamespace(files=[SimpleNamespace(size=724)]),
+        hubfiles=[
+            SimpleNamespace(size=100, feature_model_id=1),
+            SimpleNamespace(size=200, feature_model_id=1),
+            SimpleNamespace(size=724, feature_model_id=None),
         ]
     )
 
