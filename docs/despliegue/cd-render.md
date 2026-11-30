@@ -1,4 +1,4 @@
-# Entrega y despliegue continuos (Docker Hub y Render)
+# Entrega y despliegue continuos (GHCR y Render)
 
 Guía de configuración del workflow `.github/workflows/CD_deploy.yml` («Delivery and Deployment»). La decisión que lo respalda es PROP-004 en `docs/decisiones/registro-decisiones.md`.
 
@@ -17,7 +17,7 @@ flowchart LR
     gate -->|algún fallo| stop[Pipeline detenido]
     build --> scan[Trivy: análisis de la imagen]
     scan -->|CRÍTICA con corrección| stop
-    scan -->|sin bloqueos| hub[Publicar en Docker Hub]
+    scan -->|sin bloqueos| hub[Publicar en GHCR]
     hub -->|trunk| pre[Render preproducción]
     hub -->|main| pro[Render producción]
     hub -->|vX.Y.Z| fin[Sin despliegue]
@@ -27,7 +27,7 @@ Si cualquier comprobación falla, no se publica imagen ni se despliega. Así se 
 
 ## Reglas por rama
 
-| Evento | Puerta | Etiquetas en Docker Hub | Despliegue |
+| Evento | Puerta | Etiquetas en GHCR | Despliegue |
 |---|---|---|---|
 | Push a `trunk` | Lint y Pytest | `trunk`, `sha-<commit>` | Preproducción |
 | Push a `main` | Lint, Pytest, Selenium y flujo de ramas | `latest`, `sha-<commit>` | Producción |
@@ -58,13 +58,17 @@ Si el secreto `CODACY_PROJECT_TOKEN` no está configurado, el envío de cobertur
 
 ## Configuración paso a paso
 
-### 1. Docker Hub
+### 1. GitHub Container Registry (GHCR)
 
-Las imágenes se publican en una **cuenta de Docker Hub compartida por el equipo** (por ejemplo `evalhubteam`), no en la cuenta personal de un miembro. Una organización de Docker Hub requiere un plan de pago (Team o Business), mientras que una cuenta gratuita con un repositorio público es suficiente. La organización `egc-evalhub` de GitHub no existe en Docker Hub.
+Las imágenes se publican en GitHub Container Registry como `ghcr.io/egc-evalhub/evalhub`, dentro de la organización del repositorio. No hace falta ninguna cuenta ni token adicional: el workflow publica con el `GITHUB_TOKEN` que GitHub proporciona en cada ejecución.
 
-1. Crear la cuenta compartida con un correo al que tenga acceso el equipo y guardar sus credenciales en un lugar común y seguro.
-2. Crear en ella el repositorio **público** `evalhub`.
-3. En **Account settings → Personal access tokens**, generar un token con permiso *Read & Write*. El workflow solo usa este token, nunca la contraseña de la cuenta.
+Render descarga la imagen sin credenciales, así que el paquete debe ser **público**. Esto se configura una sola vez, después de la primera ejecución correcta sobre `trunk`:
+
+1. Un propietario de la organización abre `egc-evalhub` → **Packages** → `evalhub` → **Package settings**.
+2. En **Danger Zone → Change visibility**, selecciona **Public**.
+3. Comprueba en la misma página que el paquete está vinculado al repositorio `egc-evalhub/evalhub`.
+
+Si la organización no permite paquetes públicos, se habilitan en **Settings → Packages** de la organización. Como alternativa, se pueden añadir credenciales del registro en Render: un token personal de GitHub con el permiso `read:packages`.
 
 ### 2. Codacy
 
@@ -77,23 +81,22 @@ En **Settings → Secrets and variables → Actions**:
 
 | Tipo | Nombre | Valor |
 |---|---|---|
-| Secreto | `DOCKERHUB_USERNAME` | Usuario de la cuenta compartida de Docker Hub |
-| Secreto | `DOCKERHUB_TOKEN` | Token del paso 1 |
 | Secreto | `CODACY_PROJECT_TOKEN` | Token del paso 2 |
-| Variable | `DOCKERHUB_IMAGE` | `<cuenta-equipo>/evalhub` |
 
-El nombre de la imagen es una variable y no un secreto: GitHub descarta las salidas de los jobs que contienen secretos, y el workflow necesita ese nombre en varios jobs.
+El registro no necesita secretos: el nombre de la imagen se deriva del repositorio y la publicación usa `GITHUB_TOKEN`.
 
 ### 4. Servicios en Render
 
 Render no ofrece MariaDB gestionada, así que cada entorno necesita **su propia base de datos MariaDB externa**. Preproducción y producción no deben compartir base de datos.
 
+Crear los servicios **después** de que el paso 1 haya publicado la primera imagen y el paquete sea público. Si el servicio de preproducción existe antes que la imagen, el primer deploy hook fallará; basta con volver a ejecutar el workflow una vez publicada.
+
 Crear dos Web Services con **New → Web Service → Deploy an existing image**:
 
 | Servicio | Imagen |
 |---|---|
-| Preproducción | `docker.io/<cuenta-equipo>/evalhub:trunk` |
-| Producción | `docker.io/<cuenta-equipo>/evalhub:latest` |
+| Preproducción | `ghcr.io/egc-evalhub/evalhub:trunk` |
+| Producción | `ghcr.io/egc-evalhub/evalhub:latest` |
 
 En ambos, el puerto es `80` y las variables de entorno son las siguientes (valores de cada entorno):
 
@@ -132,9 +135,8 @@ En **Settings → Environments**, crear `preproduction` y `production`. Cada uno
 
 | Síntoma | Causa y solución |
 |---|---|
-| El job `build` falla en «Check the delivery configuration» | Falta `DOCKERHUB_IMAGE`, `DOCKERHUB_USERNAME` o `DOCKERHUB_TOKEN`. Revisar el paso 3. |
-| El deploy hook responde HTTP 400 | La imagen configurada en el servicio de Render no coincide con `docker.io/<DOCKERHUB_IMAGE>`. Todo salvo la etiqueta debe ser idéntico (registro, usuario y repositorio). |
+| El deploy hook responde HTTP 400 | La imagen configurada en el servicio de Render no coincide con `ghcr.io/egc-evalhub/evalhub`. Todo salvo la etiqueta debe ser idéntico (registro, organización y repositorio). |
+| Render no puede descargar la imagen | El paquete de GHCR sigue siendo privado. Hacerlo público según el paso 1. |
 | El job de despliegue falla porque falta `RENDER_DEPLOY_HOOK_URL` | El secreto se creó en el repositorio en lugar de en el environment correspondiente. |
 | El análisis de la imagen bloquea el pipeline | Una dependencia o la imagen base tiene una vulnerabilidad CRÍTICA corregida en una versión posterior. Actualizarla y volver a hacer push. |
 | No aparece la cobertura en Codacy | Falta `CODACY_PROJECT_TOKEN` o el job Pytest falló antes de generar `coverage.xml`. |
-| El resumen de la ejecución muestra `***` en el nombre de la imagen | GitHub oculta cualquier texto que coincida con un secreto, como el usuario de Docker Hub. Es solo visual. |
