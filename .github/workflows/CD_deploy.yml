@@ -1,7 +1,8 @@
 #
 # EvalHub - Delivery and Deployment
 #
-# Continuous delivery (Docker Hub) and continuous deployment (Render). The CI
+# Continuous delivery (GitHub Container Registry, ghcr.io) and continuous
+# deployment (Render). The CI
 # workflows are reused as gates: if any of them fails, no image is built,
 # pushed or deployed. Team policy DEC-003 has no pull requests, so the block
 # happens here, in the pipeline, instead of on merges.
@@ -21,6 +22,11 @@
 # exactly what was scanned.
 # workflow_dispatch re-runs the pipeline for the selected ref with the same
 # rules. Setup: docs/despliegue/cd-render.md.
+#
+# Images go to ghcr.io/<owner>/<repo> (lowercased) and are pushed with the
+# built-in GITHUB_TOKEN, so no external registry account or secret is needed.
+# After the first publish, an organisation owner must make the package public
+# once: Render pulls the image without credentials.
 #
 
 name: Delivery and Deployment
@@ -87,40 +93,21 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      packages: write
       security-events: write
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
 
     steps:
-      - name: Check the delivery configuration
-        env:
-          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          missing=0
-          if [ -z "$DOCKERHUB_IMAGE" ]; then
-            echo "::error::Repository variable DOCKERHUB_IMAGE is not set (e.g. myuser/evalhub)."
-            missing=1
-          fi
-          if [ -z "$DOCKERHUB_USERNAME" ]; then
-            echo "::error::Repository secret DOCKERHUB_USERNAME is not set."
-            missing=1
-          fi
-          if [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo "::error::Repository secret DOCKERHUB_TOKEN is not set."
-            missing=1
-          fi
-          exit "$missing"
-
-      # The tag Render deploys. metadata-action shortens the SHA to 7
-      # characters by default, so both names match. The deploy jobs compute
-      # the same reference again instead of reading a job output: GitHub drops
-      # job outputs that contain a secret value, and the image name usually
-      # contains the Docker Hub user name.
-      - name: Compute the deployable image reference
+      # GHCR requires lowercase names, and the repository may contain capitals.
+      # ref is the tag Render deploys: metadata-action shortens the SHA to 7
+      # characters by default, so both names match.
+      - name: Compute the image name
         id: image
-        env:
-          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
-        run: echo "ref=docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "ref=$IMAGE:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v5
@@ -129,12 +116,14 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       # latest=false: a release tag must not move the latest tag, which is
-      # reserved for what main deployed to production.
+      # reserved for what main deployed to production. The generated OCI
+      # labels include org.opencontainers.image.source, which links the
+      # package to this repository.
       - name: Compute image tags and labels
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: docker.io/${{ vars.DOCKERHUB_IMAGE }}
+          images: ${{ steps.image.outputs.name }}
           flavor: |
             latest=false
           tags: |
@@ -144,12 +133,12 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-,format=short
 
-      - name: Log in to Docker Hub
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build the image for scanning
         id: build-scan
@@ -199,7 +188,7 @@ jobs:
 
       # Same Dockerfile and context: every layer comes from the cache, so this
       # pushes the image that was just scanned.
-      - name: Push the image to Docker Hub
+      - name: Push the image to GitHub Container Registry
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -241,10 +230,9 @@ jobs:
         id: deploy
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          IMAGE: ${{ needs.build.outputs.image }}
           APP_URL: ${{ vars.RENDER_APP_URL }}
         run: |
-          IMAGE="docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA::7}"
           if [ -z "$HOOK" ]; then
             echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the preproduction environment."
             exit 1
@@ -295,10 +283,9 @@ jobs:
         id: deploy
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          IMAGE: ${{ needs.build.outputs.image }}
           APP_URL: ${{ vars.RENDER_APP_URL }}
         run: |
-          IMAGE="docker.io/${DOCKERHUB_IMAGE}:sha-${GITHUB_SHA::7}"
           if [ -z "$HOOK" ]; then
             echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the production environment."
             exit 1
