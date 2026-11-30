@@ -1,0 +1,212 @@
+#
+# EvalHub - Locust
+#
+# Short headless load test over every feature's locustfile. Like Selenium it
+# needs the whole application running, so it runs when a delivery is merged
+# into main, on ci/** branches that change the pipeline itself, on demand from
+# the Actions tab, and as a gate of the Delivery and Deployment workflow for
+# main.
+# The app runs on the runner against a seeded MariaDB, and Locust hits it on
+# localhost. Any failed request fails the job. The request statistics are
+# written to the job summary and kept as an artifact.
+#
+
+name: Locust
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-locust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    env:
+      MARIADB_ROOT_PASSWORD: uvlhub_root_password
+      MARIADB_DATABASE: uvlhubdb
+      MARIADB_TEST_DATABASE: uvlhubdb_test
+      MARIADB_USER: uvlhub_user
+      MARIADB_PASSWORD: uvlhub_password
+      MARIADB_HOSTNAME: 127.0.0.1
+      MARIADB_PORT: 3306
+      FLASK_APP_NAME: EvalHub
+      FLASK_ENV: development
+      SECRET_KEY: ci-only-secret-key
+      # The rosemary console script does not put the repository on sys.path,
+      # and the seeders are imported as app.features.<module>.seeders.
+      PYTHONPATH: ${{ github.workspace }}
+      # Load profile. Locust spreads the users evenly over the User classes, so
+      # USERS must stay at or above the number of locustfiles for every
+      # feature to receive traffic.
+      LOCUST_TARGET: http://localhost:5000
+      USERS: 22
+      SPAWN_RATE: 4
+      RUN_TIME: 60s
+      # Highest share of failed requests tolerated, in percent.
+      MAX_FAILURE_PERCENT: 0
+
+    services:
+      mariadb:
+        image: mariadb:12.0.2
+        env:
+          MARIADB_ROOT_PASSWORD: ${{ env.MARIADB_ROOT_PASSWORD }}
+          MARIADB_DATABASE: ${{ env.MARIADB_DATABASE }}
+          MARIADB_USER: ${{ env.MARIADB_USER }}
+          MARIADB_PASSWORD: ${{ env.MARIADB_PASSWORD }}
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mariadb-admin ping -u root -p$MARIADB_ROOT_PASSWORD"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e ./rosemary
+
+      - name: Migrate and seed the database
+        run: |
+          echo "WORKING_DIR=$GITHUB_WORKSPACE/" >> "$GITHUB_ENV"
+          export WORKING_DIR="$GITHUB_WORKSPACE/"
+          flask --app app db upgrade
+          rosemary db:seed -y
+
+      - name: Start the application
+        run: |
+          nohup flask --app app run --host=0.0.0.0 --port=5000 > flask.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:5000/ > /dev/null && echo "App is up" && exit 0
+            sleep 2
+          done
+          echo "::error::The application did not start"
+          cat flask.log
+          exit 1
+
+      # get_host_for_locust_testing() resolves the host from WORKING_DIR at
+      # import time and only knows "", /workspace/ and /vagrant/: the runner
+      # path set above would make every locustfile fail to import. An empty
+      # value maps to http://localhost:5000, and --host pins it anyway.
+      - name: Run the load test
+        id: locust
+        env:
+          WORKING_DIR: ''
+        run: |
+          files=(app/features/*/tests/locustfile.py)
+          locustfiles=$(IFS=,; echo "${files[*]}")
+          echo "Locustfiles: $locustfiles"
+          mkdir -p locust-report
+          set +e
+          locust -f "$locustfiles" \
+            --host "$LOCUST_TARGET" \
+            --headless --only-summary \
+            -u "$USERS" -r "$SPAWN_RATE" -t "$RUN_TIME" \
+            --stop-timeout 10 \
+            --csv locust-report/locust \
+            --html locust-report/locust.html \
+            --exit-code-on-error 1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      # Locust 2.43 has no built-in failure-ratio check, so the aggregated row
+      # of the CSV stats is checked here. The summary is written first so it is
+      # there even when the check fails.
+      - name: Check the results
+        env:
+          LOCUST_EXIT_CODE: ${{ steps.locust.outputs.exit_code }}
+        run: |
+          python - <<'EOF'
+          import csv
+          import os
+          import sys
+
+          try:
+              with open("locust-report/locust_stats.csv", newline="") as handle:
+                  rows = list(csv.DictReader(handle))
+          except FileNotFoundError:
+              print("::error::Locust wrote no statistics; see the previous step.")
+              sys.exit(1)
+
+          def ms(value):
+              """Percentiles read N/A when a row has no requests."""
+              try:
+                  return f"{float(value):.0f}"
+              except ValueError:
+                  return value
+
+          endpoints = [row for row in rows if row["Name"] != "Aggregated"]
+          total = next((row for row in rows if row["Name"] == "Aggregated"), None)
+
+          lines = [
+              "## Locust load test",
+              "",
+              f"{os.environ['USERS']} users, spawn rate {os.environ['SPAWN_RATE']}/s, "
+              f"{os.environ['RUN_TIME']} against `{os.environ['LOCUST_TARGET']}`.",
+              "",
+              "| Type | Name | Requests | Failures | Median (ms) | p95 (ms) | Avg (ms) | Max (ms) | Req/s |",
+              "|------|------|---------:|---------:|------------:|---------:|---------:|---------:|------:|",
+          ]
+          for row in endpoints + ([total] if total else []):
+              name = f"**{row['Name']}**" if row is total else f"`{row['Name']}`"
+              lines.append(
+                  f"| {row['Type']} | {name} | {row['Request Count']} | {row['Failure Count']} "
+                  f"| {ms(row['Median Response Time'])} | {ms(row['95%'])} "
+                  f"| {ms(row['Average Response Time'])} | {ms(row['Max Response Time'])} "
+                  f"| {float(row['Requests/s']):.2f} |"
+              )
+
+          errors = []
+          requests = int(total["Request Count"]) if total else 0
+          failures = int(total["Failure Count"]) if total else 0
+          if requests == 0:
+              errors.append("Locust did not record any request.")
+          else:
+              percent = 100 * failures / requests
+              limit = float(os.environ["MAX_FAILURE_PERCENT"])
+              lines += ["", f"Failures: {failures} of {requests} requests ({percent:.2f}%, limit {limit:g}%)."]
+              if percent > limit:
+                  errors.append(f"{failures} of {requests} requests failed ({percent:.2f}%, limit {limit:g}%).")
+          if os.environ.get("LOCUST_EXIT_CODE") != "0":
+              errors.append(f"Locust exited with code {os.environ.get('LOCUST_EXIT_CODE') or 'unknown'}.")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("\n".join(lines) + "\n")
+
+          for error in errors:
+              print(f"::error::{error}")
+          sys.exit(1 if errors else 0)
+          EOF
+
+      - name: Upload the Locust report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: locust-report
+          path: locust-report/
+          if-no-files-found: warn
+
+      - name: Show application log
+        if: failure()
+        run: tail -n 200 flask.log
