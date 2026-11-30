@@ -73,7 +73,7 @@ jobs:
 
       - name: Run tests with coverage
         run: >-
-          pytest app/features/ --ignore-glob='*selenium*'
+          pytest app/features/ tests/ --ignore-glob='*selenium*'
           --cov=app --cov-report=term --cov-report=xml
           --junitxml=pytest-report.xml
 
