@@ -3,7 +3,9 @@
 #
 # Runs the unit and integration test suite against a MariaDB service on every
 # push to any branch, so task branches are tested before they reach trunk.
-# The coverage report is written to the job summary and kept as an artifact.
+# The coverage report is written to the job summary, kept as an artifact with
+# the JUnit test report and, when CODACY_PROJECT_TOKEN is set, sent to Codacy.
+# It is also called by the Delivery and Deployment workflow as a gate.
 #
 
 name: Pytest
@@ -11,12 +13,13 @@ name: Pytest
 on:
   push:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-pytest-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,6 +36,7 @@ jobs:
       MARIADB_HOSTNAME: 127.0.0.1
       MARIADB_PORT: 3306
       FLASK_ENV: testing
+      CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
 
     services:
       mariadb:
@@ -71,6 +75,7 @@ jobs:
         run: >-
           pytest app/features/ --ignore-glob='*selenium*'
           --cov=app --cov-report=term --cov-report=xml
+          --junitxml=pytest-report.xml
 
       - name: Write coverage summary
         if: always()
@@ -80,10 +85,21 @@ jobs:
             coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload coverage report
+      - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-xml
-          path: coverage.xml
+          name: pytest-reports
+          path: |
+            coverage.xml
+            pytest-report.xml
           if-no-files-found: ignore
+
+      # Skipped when the secret is not configured (e.g. forks), so the
+      # test job never fails because Codacy is unavailable.
+      - name: Upload coverage to Codacy
+        if: env.CODACY_PROJECT_TOKEN != ''
+        uses: codacy/codacy-coverage-reporter-action@v1
+        with:
+          project-token: ${{ env.CODACY_PROJECT_TOKEN }}
+          coverage-reports: coverage.xml
