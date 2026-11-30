@@ -2,26 +2,36 @@
 # EvalHub - Delivery and Deployment
 #
 # Continuous delivery (GitHub Container Registry, ghcr.io) and continuous
-# deployment (Render). The CI
-# workflows are reused as gates: if any of them fails, no image is built,
-# pushed or deployed. Team policy DEC-003 has no pull requests, so the block
-# happens here, in the pipeline, instead of on merges.
+# deployment (Render), driven only by version tags (decision PROP-004). Plain
+# pushes to any branch, trunk and main included, build and deploy nothing:
+# they only run the CI workflows. The CI workflows are reused here as gates:
+# if any of them fails, no image is built, pushed or deployed. Team policy
+# DEC-003 has no pull requests, so the block happens here, in the pipeline,
+# instead of on merges.
 #
-# | Event            | Gate                                       | Image tags pushed         | Deploy        |
-# |------------------|--------------------------------------------|---------------------------|---------------|
-# | push to trunk    | lint + pytest                              | trunk, sha-<short>        | preproduction |
-# | push to main     | lint + pytest + selenium + branch flow     | latest, sha-<short>       | production    |
-# | push tag vX.Y.Z  | lint + pytest                              | X.Y.Z, X.Y, sha-<short>   | none (*)      |
+# | Tag              | Tagged commit must be in | Gate                                            | Image tags pushed                      | Deploy        |
+# |------------------|--------------------------|-------------------------------------------------|----------------------------------------|---------------|
+# | vX.Y.Z, Y/Z > 0  | origin/trunk             | lint + pytest                                   | X.Y.Z, preproduction, sha-<short>      | preproduction |
+# | vX.0.0           | origin/main              | lint + pytest + selenium + locust + branch flow | X.Y.Z, production, latest, sha-<short> | production    |
+# | anything else    | -                        | the pipeline fails                              | none                                   | none          |
 #
-# (*) A release tag points at a commit that main already deployed, so the tag
-#     only publishes the versioned image.
+# X marks a delivery (merged into main); Y and Z mark integrations in trunk.
+#
+# Release procedure:
+#   preproduction: integrate the work in trunk, then tag a trunk commit
+#     git switch trunk && git pull
+#     git tag v2.1.0 && git push origin v2.1.0
+#   production: merge trunk into main, then tag a main commit
+#     git switch main && git pull && git merge --no-ff trunk && git push origin main
+#     git tag v3.0.0 && git push origin v3.0.0
 #
 # Every image is scanned with Trivy before it is pushed: a CRITICAL
 # vulnerability with a known fix stops the pipeline. Render deploys the
-# immutable sha-<short> tag through the service deploy hook, so what runs is
-# exactly what was scanned.
-# workflow_dispatch re-runs the pipeline for the selected ref with the same
-# rules. Setup: docs/despliegue/cd-render.md.
+# immutable X.Y.Z tag through the service deploy hook (imgURL), so what runs
+# is exactly what was scanned. The preproduction and production tags move to
+# the last image deployed to each environment.
+# workflow_dispatch re-runs the pipeline only when it is started on a tag
+# ref; on a branch the classify job fails. Setup: docs/despliegue/cd-render.md.
 #
 # Images go to ghcr.io/<owner>/<repo> (lowercased) and are pushed with the
 # built-in GITHUB_TOKEN, so no external registry account or secret is needed.
@@ -33,8 +43,7 @@ name: Delivery and Deployment
 
 on:
   push:
-    branches: [trunk, main]
-    tags: ['v*.*.*']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -47,15 +56,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # -------------------------------------------------------------- classify --
+  # Decides the target environment from the tag and checks that the tagged
+  # commit belongs to the branch that environment is fed from.
+  classify:
+    name: Classify the version tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      environment: ${{ steps.classify.outputs.environment }}
+      version: ${{ steps.classify.outputs.version }}
+
+    steps:
+      # fetch-depth 0 also fetches every branch as origin/<branch>.
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Classify the tag and check its branch
+        id: classify
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Deployments only run on version tags vX.Y.Z; '$GITHUB_REF_NAME' is a $GITHUB_REF_TYPE."
+            exit 1
+          fi
+          tag="$GITHUB_REF_NAME"
+          # Leading zeros are rejected too: they are not valid SemVer and the
+          # image tag computed by metadata-action would not match the version.
+          if [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            patch="${BASH_REMATCH[3]}"
+          fi
+          if [ -z "${major:-}" ] || [[ "$tag" =~ (^v|\.)0[0-9] ]]; then
+            echo "::error::Tag '$tag' is not a version tag vX.Y.Z (digits only, no leading zeros, e.g. v2.1.0 or v3.0.0). Nothing is deployed."
+            exit 1
+          fi
+          version="$major.$minor.$patch"
+          if [ "$minor" = "0" ] && [ "$patch" = "0" ]; then
+            environment=production
+            branch=main
+          else
+            environment=preproduction
+            branch=trunk
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"; then
+            echo "::error::Tag '$tag' deploys to $environment, so it must point to a commit contained in '$branch', but $GITHUB_SHA is not in origin/$branch."
+            exit 1
+          fi
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Tag \`$tag\` (commit in \`$branch\`) deploys version \`$version\` to **$environment**." >> "$GITHUB_STEP_SUMMARY"
+
   # ------------------------------------------------------------------ gate --
   lint:
     name: Gate / lint
+    needs: classify
     uses: ./.github/workflows/CI_lint.yml
     permissions:
       contents: read
 
   pytest:
     name: Gate / pytest
+    needs: classify
     uses: ./.github/workflows/CI_pytest.yml
     permissions:
       contents: read
@@ -63,14 +129,24 @@ jobs:
 
   selenium:
     name: Gate / selenium
-    if: github.ref == 'refs/heads/main'
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
     uses: ./.github/workflows/CI_selenium.yml
+    permissions:
+      contents: read
+
+  locust:
+    name: Gate / locust
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
+    uses: ./.github/workflows/CI_locust.yml
     permissions:
       contents: read
 
   branch-flow:
     name: Gate / branch flow
-    if: github.ref == 'refs/heads/main'
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
     uses: ./.github/workflows/CI_branch_flow.yml
     permissions:
       contents: read
@@ -78,17 +154,20 @@ jobs:
   # ------------------------------------------------- build, scan and push --
   build:
     name: Build, scan and push the image
-    needs: [lint, pytest, selenium, branch-flow]
-    # Any failed gate stops the pipeline here. selenium and branch-flow may be
-    # skipped outside main, but on main both must have succeeded.
+    needs: [classify, lint, pytest, selenium, locust, branch-flow]
+    # Any failed gate stops the pipeline here. selenium, locust and branch-flow
+    # are skipped for preproduction, but for production all three must have
+    # succeeded.
     if: >-
       ${{ !cancelled()
+      && needs.classify.result == 'success'
       && needs.lint.result == 'success'
       && needs.pytest.result == 'success'
-      && (needs.selenium.result == 'success' || needs.selenium.result == 'skipped')
-      && (needs.branch-flow.result == 'success' || needs.branch-flow.result == 'skipped')
-      && (github.ref != 'refs/heads/main'
-          || (needs.selenium.result == 'success' && needs.branch-flow.result == 'success')) }}
+      && (needs.classify.outputs.environment == 'preproduction'
+          || (needs.classify.outputs.environment == 'production'
+              && needs.selenium.result == 'success'
+              && needs.locust.result == 'success'
+              && needs.branch-flow.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -100,14 +179,16 @@ jobs:
 
     steps:
       # GHCR requires lowercase names, and the repository may contain capitals.
-      # ref is the tag Render deploys: metadata-action shortens the SHA to 7
-      # characters by default, so both names match.
+      # ref is the immutable version tag Render deploys; metadata-action pushes
+      # the same X.Y.Z tag through type=semver.
       - name: Compute the image name
         id: image
+        env:
+          VERSION: ${{ needs.classify.outputs.version }}
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
-          echo "ref=$IMAGE:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "ref=$IMAGE:$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v5
@@ -115,10 +196,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      # latest=false: a release tag must not move the latest tag, which is
-      # reserved for what main deployed to production. The generated OCI
-      # labels include org.opencontainers.image.source, which links the
-      # package to this repository.
+      # latest=false: only production tags move latest, set explicitly below.
+      # type=semver strips the leading v (v2.1.0 -> 2.1.0). The raw
+      # environment tag (preproduction or production) is the moving tag the
+      # Render services point to. The generated OCI labels include
+      # org.opencontainers.image.source, which links the package to this
+      # repository.
       - name: Compute image tags and labels
         id: meta
         uses: docker/metadata-action@v6
@@ -127,11 +210,10 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=trunk,enable=${{ github.ref == 'refs/heads/trunk' }}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-,format=short
+            type=raw,value=${{ needs.classify.outputs.environment }}
+            type=raw,value=latest,enable=${{ needs.classify.outputs.environment == 'production' }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -215,10 +297,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------- deploy --
+  # The explicit result checks matter: without a status function GitHub adds an
+  # implicit success() over the whole chain, and the skipped Selenium, Locust
+  # and Branch Flow gates of a preproduction run would skip this job too.
   deploy-preproduction:
     name: Deploy to preproduction
-    needs: build
-    if: github.ref == 'refs/heads/trunk'
+    needs: [classify, build]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'preproduction' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -231,6 +318,7 @@ jobs:
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
           IMAGE: ${{ needs.build.outputs.image }}
+          VERSION: ${{ needs.classify.outputs.version }}
           APP_URL: ${{ vars.RENDER_APP_URL }}
         run: |
           if [ -z "$HOOK" ]; then
@@ -241,8 +329,12 @@ jobs:
           curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
           echo
           echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
-          echo "## Preproduction deploy requested" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Preproduction deploy requested"
+            echo "Version: \`$VERSION\`"
+            echo "Image: \`$IMAGE\`"
+            echo "URL: ${APP_URL:-not set}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Render answers the hook at once and deploys in the background, keeping
       # the previous version online until the new one is healthy. This only
@@ -270,8 +362,10 @@ jobs:
 
   deploy-production:
     name: Deploy to production
-    needs: build
-    if: github.ref == 'refs/heads/main'
+    needs: [classify, build]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'production' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -284,6 +378,7 @@ jobs:
         env:
           HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
           IMAGE: ${{ needs.build.outputs.image }}
+          VERSION: ${{ needs.classify.outputs.version }}
           APP_URL: ${{ vars.RENDER_APP_URL }}
         run: |
           if [ -z "$HOOK" ]; then
@@ -294,8 +389,12 @@ jobs:
           curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
           echo
           echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
-          echo "## Production deploy requested" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Production deploy requested"
+            echo "Version: \`$VERSION\`"
+            echo "Image: \`$IMAGE\`"
+            echo "URL: ${APP_URL:-not set}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke check
         env:
