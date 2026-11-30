@@ -38,16 +38,17 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
 - **Contexto:** los workflows heredados de UVLHub solo ejecutaban los tests en `main`, mientras que el equipo integra en `trunk` sin Pull Requests (DEC-003), y además publicaban una imagen y un despliegue que EvalHub no utiliza.
 - **Propuesta:** ejecutar las comprobaciones en cada push y escalarlas según la rama:
 
-  | Rama | Commits | Lint | Pytest | Selenium | Flujo de ramas |
-  |---|---|---|---|---|---|
-  | Ramas de tarea (`feature/*`, `docs/*`, `fix/*`…) | ✓ | ✓ | ✓ | — | — |
-  | `trunk` | ✓ | ✓ | ✓ | — | — |
-  | `main` | ✓ | ✓ | ✓ | ✓ | ✓ |
-  | `ci/*` (cambios del propio pipeline) | ✓ | ✓ | ✓ | ✓ | — |
+  | Rama | Commits | Lint | Pytest | Selenium | Locust | Flujo de ramas |
+  |---|---|---|---|---|---|---|
+  | Ramas de tarea (`feature/*`, `docs/*`, `fix/*`…) | ✓ | ✓ | ✓ | — | — | — |
+  | `trunk` | ✓ | ✓ | ✓ | — | — | — |
+  | `main` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | `ci/*` (cambios del propio pipeline) | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 
   - **Commits:** Conventional Commits y referencia `(#N)` a una issue existente. Los tipos `build`, `ci` y `chore` pueden omitirla y los commits de merge no se comprueban. Si se cita una Feature con subissues, el check avisa y propone las Tasks correspondientes, de acuerdo con DEC-005 y DEC-006.
   - **Lint y Pytest:** usan las versiones fijadas en `requirements.txt` y publican la cobertura en el resumen de la ejecución.
   - **Selenium:** al ser la comprobación más lenta, se ejecuta en las entregas a `main`, en las ramas `ci/*` y bajo demanda desde la pestaña Actions.
+  - **Locust:** prueba de carga breve y sin interfaz sobre los `locustfile.py` de todas las funcionalidades, con la aplicación en ejecución sobre la base de datos de ejemplo. Se ejecuta en los mismos casos que Selenium y falla si alguna petición falla; las estadísticas se publican en el resumen de la ejecución y se conservan como artefacto.
   - **Flujo de ramas:** falla si `main` contiene un commit que no procede de `trunk`.
   - Se eliminan los workflows de despliegue heredados (Docker Hub y webhook).
 - **Pendiente:** ratificación del equipo.
@@ -63,7 +64,7 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
   | Etiqueta | El commit etiquetado debe estar en | Puerta | Etiquetas de imagen en GHCR | Despliegue en Render |
   |---|---|---|---|---|
   | `vX.Y.Z` con Y o Z mayor que 0 (p. ej. `v2.1.0`, `v2.0.1`) | `trunk` | Lint y Pytest | `X.Y.Z`, `preproduction`, `sha-<commit>` | Preproducción |
-  | `vX.0.0` (p. ej. `v3.0.0`) | `main` | Lint, Pytest, Selenium y flujo de ramas | `X.Y.Z`, `production`, `latest`, `sha-<commit>` | Producción |
+  | `vX.0.0` (p. ej. `v3.0.0`) | `main` | Lint, Pytest, Selenium, Locust y flujo de ramas | `X.Y.Z`, `production`, `latest`, `sha-<commit>` | Producción |
   | Cualquier otra etiqueta | — | El pipeline falla | Ninguna | Ninguno |
 
   - **Convención de versiones:** X identifica una entrega en `main`, que se despliega en producción; Y y Z identifican integraciones en `trunk`, que se despliegan en preproducción.

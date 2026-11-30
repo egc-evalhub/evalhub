@@ -16,6 +16,7 @@ flowchart LR
         lint[Lint]
         pytest[Pytest + cobertura a Codacy]
         sel[Selenium, solo producción]
+        loc[Locust, solo producción]
         flow[Flujo de ramas, solo producción]
     end
     gate -->|todo correcto| build[Construir imagen]
@@ -34,7 +35,7 @@ Si cualquier comprobación falla, no se publica imagen ni se despliega. Así se 
 | Etiqueta | El commit debe estar en | Puerta | Etiquetas en GHCR | Despliegue |
 |---|---|---|---|---|
 | `vX.Y.Z` con Y o Z mayor que 0 (p. ej. `v2.1.0`, `v2.0.1`) | `trunk` | Lint y Pytest | `X.Y.Z`, `preproduction`, `sha-<commit>` | Preproducción |
-| `vX.0.0` (p. ej. `v3.0.0`) | `main` | Lint, Pytest, Selenium y flujo de ramas | `X.Y.Z`, `production`, `latest`, `sha-<commit>` | Producción |
+| `vX.0.0` (p. ej. `v3.0.0`) | `main` | Lint, Pytest, Selenium, Locust y flujo de ramas | `X.Y.Z`, `production`, `latest`, `sha-<commit>` | Producción |
 | Otra etiqueta (`v2.1`, `v2.1.0-rc.1`…) | — | El pipeline falla con un error | Ninguna | Ninguno |
 | Push a cualquier rama | — | Solo los workflows de CI | Ninguna | Ninguno |
 | Ejecución manual (`workflow_dispatch`) | Según la etiqueta elegida | Según la etiqueta elegida | Según la etiqueta elegida | Según la etiqueta elegida; sobre una rama, falla |

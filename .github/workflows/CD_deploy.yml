@@ -9,11 +9,11 @@
 # DEC-003 has no pull requests, so the block happens here, in the pipeline,
 # instead of on merges.
 #
-# | Tag              | Tagged commit must be in | Gate                                   | Image tags pushed                           | Deploy        |
-# |------------------|--------------------------|----------------------------------------|---------------------------------------------|---------------|
-# | vX.Y.Z, Y/Z > 0  | origin/trunk             | lint + pytest                          | X.Y.Z, preproduction, sha-<short>           | preproduction |
-# | vX.0.0           | origin/main              | lint + pytest + selenium + branch flow | X.Y.Z, production, latest, sha-<short>      | production    |
-# | anything else    | -                        | the pipeline fails                     | none                                        | none          |
+# | Tag              | Tagged commit must be in | Gate                                            | Image tags pushed                      | Deploy        |
+# |------------------|--------------------------|-------------------------------------------------|----------------------------------------|---------------|
+# | vX.Y.Z, Y/Z > 0  | origin/trunk             | lint + pytest                                   | X.Y.Z, preproduction, sha-<short>      | preproduction |
+# | vX.0.0           | origin/main              | lint + pytest + selenium + locust + branch flow | X.Y.Z, production, latest, sha-<short> | production    |
+# | anything else    | -                        | the pipeline fails                              | none                                   | none          |
 #
 # X marks a delivery (merged into main); Y and Z mark integrations in trunk.
 #
@@ -135,6 +135,14 @@ jobs:
     permissions:
       contents: read
 
+  locust:
+    name: Gate / locust
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
+    uses: ./.github/workflows/CI_locust.yml
+    permissions:
+      contents: read
+
   branch-flow:
     name: Gate / branch flow
     needs: classify
@@ -146,9 +154,10 @@ jobs:
   # ------------------------------------------------- build, scan and push --
   build:
     name: Build, scan and push the image
-    needs: [classify, lint, pytest, selenium, branch-flow]
-    # Any failed gate stops the pipeline here. selenium and branch-flow are
-    # skipped for preproduction, but for production both must have succeeded.
+    needs: [classify, lint, pytest, selenium, locust, branch-flow]
+    # Any failed gate stops the pipeline here. selenium, locust and branch-flow
+    # are skipped for preproduction, but for production all three must have
+    # succeeded.
     if: >-
       ${{ !cancelled()
       && needs.classify.result == 'success'
@@ -157,6 +166,7 @@ jobs:
       && (needs.classify.outputs.environment == 'preproduction'
           || (needs.classify.outputs.environment == 'production'
               && needs.selenium.result == 'success'
+              && needs.locust.result == 'success'
               && needs.branch-flow.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -288,8 +298,8 @@ jobs:
 
   # ---------------------------------------------------------------- deploy --
   # The explicit result checks matter: without a status function GitHub adds an
-  # implicit success() over the whole chain, and the skipped Selenium and
-  # Branch Flow gates of a preproduction run would skip this job too.
+  # implicit success() over the whole chain, and the skipped Selenium, Locust
+  # and Branch Flow gates of a preproduction run would skip this job too.
   deploy-preproduction:
     name: Deploy to preproduction
     needs: [classify, build]
