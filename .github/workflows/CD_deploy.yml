@@ -287,10 +287,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------- deploy --
+  # The explicit result checks matter: without a status function GitHub adds an
+  # implicit success() over the whole chain, and the skipped Selenium and
+  # Branch Flow gates of a preproduction run would skip this job too.
   deploy-preproduction:
     name: Deploy to preproduction
     needs: [classify, build]
-    if: needs.classify.outputs.environment == 'preproduction'
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'preproduction' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -348,7 +353,9 @@ jobs:
   deploy-production:
     name: Deploy to production
     needs: [classify, build]
-    if: needs.classify.outputs.environment == 'production'
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'production' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
