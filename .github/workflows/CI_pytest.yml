@@ -11,7 +11,10 @@
 name: Pytest
 
 on:
+  # Branches only: version tags are handled by CD_deploy.yml, which runs
+  # these checks itself as its gate.
   push:
+    branches: ['**']
   workflow_dispatch:
   workflow_call:
 

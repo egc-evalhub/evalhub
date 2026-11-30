@@ -36,14 +36,19 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
 - **Fecha:** 29/11/2026.
 - **Responsable:** Iván (calidad y DevOps).
 - **Contexto:** los workflows heredados de UVLHub solo ejecutaban los tests en `main`, mientras que el equipo integra en `trunk` sin Pull Requests (DEC-003), y además publicaban una imagen y un despliegue que EvalHub no utiliza.
-- **Propuesta:** ejecutar las comprobaciones en cada push y escalarlas según la rama:
+- **Propuesta:** ejecutar las comprobaciones en cada push y escalarlas según la rama o la etiqueta:
 
-  | Rama | Commits | Lint | Pytest | Selenium | Locust | Flujo de ramas |
-  |---|---|---|---|---|---|---|
-  | Ramas de tarea (`feature/*`, `docs/*`, `fix/*`…) | ✓ | ✓ | ✓ | — | — | — |
-  | `trunk` | ✓ | ✓ | ✓ | — | — | — |
-  | `main` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-  | `ci/*` (cambios del propio pipeline) | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+  | Push de | Commits | Lint | Pytest | Trivy | Selenium | Locust | Flujo de ramas |
+  |---|---|---|---|---|---|---|---|
+  | Ramas de tarea (`feature/*`, `docs/*`, `fix/*`…) | ✓ | ✓ | ✓ | ✓ código | — | — | — |
+  | `trunk` | ✓ | ✓ | ✓ | ✓ código | — | — | — |
+  | `main` | ✓ | ✓ | ✓ | ✓ código | ✓ | ✓ | ✓ |
+  | `ci/*` (cambios del propio pipeline) | ✓ | ✓ | ✓ | ✓ código | ✓ | ✓ | — |
+  | Etiqueta `vX.Y.Z` con Y o Z > 0 (preproducción) | — | ✓ gate | ✓ gate | ✓ imagen | — | — | — |
+  | Etiqueta `vX.0.0` (producción) | — | ✓ gate | ✓ gate | ✓ imagen | ✓ gate | ✓ gate | ✓ gate |
+
+  - **Ramas frente a etiquetas:** los workflows de CI se disparan solo con push de **ramas** (`branches: ['**']`). Un push de etiqueta no los lanza por separado: el workflow *Delivery and Deployment* (PROP-004) los ejecuta él mismo como **gate** antes de construir la imagen, de modo que cada etiqueta produce una única ejecución en la pestaña Actions y las comprobaciones no se repiten. Los commits de una etiqueta ya se comprobaron al subir la rama, por eso no se vuelven a validar.
+  - **Trivy:** en las ramas analiza el código y las dependencias (`CI_trivy.yml`) y solo informa en *Security → Code scanning*. En las etiquetas analiza la imagen Docker construida y **bloquea** la publicación y el despliegue si encuentra vulnerabilidades críticas con arreglo disponible.
 
   - **Commits:** Conventional Commits y referencia `(#N)` a una issue existente. Los tipos `build`, `ci` y `chore` pueden omitirla y los commits de merge no se comprueban. Si se cita una Feature con subissues, el check avisa y propone las Tasks correspondientes, de acuerdo con DEC-005 y DEC-006.
   - **Lint y Pytest:** usan las versiones fijadas en `requirements.txt` y publican la cobertura en el resumen de la ejecución.
