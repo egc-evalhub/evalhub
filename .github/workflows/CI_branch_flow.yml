@@ -4,6 +4,7 @@
 # main only receives deliveries merged from trunk. This check fails when main
 # contains a non-merge commit that is not already in trunk, i.e. when work was
 # committed or merged into main without going through trunk first.
+# It is also called by the Delivery and Deployment workflow as a gate for main.
 #
 
 name: Branch Flow
@@ -11,6 +12,7 @@ name: Branch Flow
 on:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read

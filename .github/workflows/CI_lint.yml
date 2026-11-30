@@ -3,6 +3,9 @@
 #
 # Runs flake8, black and isort on every push. The tool versions are read from
 # requirements.txt so the CI checks exactly what developers run locally.
+# It is also called by the Delivery and Deployment workflow as a gate.
+# The concurrency group carries a literal suffix because a called workflow
+# sees the caller's name in github.workflow.
 #
 
 name: Python Lint
@@ -10,12 +13,13 @@ name: Python Lint
 on:
   push:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-lint-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

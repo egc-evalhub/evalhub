@@ -52,6 +52,26 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
   - Se eliminan los workflows de despliegue heredados (Docker Hub y webhook).
 - **Pendiente:** ratificación del equipo.
 
+### PROP-004 — Entrega y despliegue continuos
+- **Fecha:** 30/11/2026.
+- **Responsable:** Iván (calidad y DevOps).
+- **Contexto:** la defensa del proyecto exige desplegar un cambio pequeño «en los entornos que corresponda», y PROP-003 solo cubre la integración continua. Como DEC-003 descarta los Pull Requests, no hay un punto de fusión donde bloquear un cambio defectuoso.
+- **Propuesta:** añadir el workflow `CD_deploy.yml`, que reutiliza los workflows de CI como puerta de entrada. Si alguna comprobación falla, el pipeline se detiene: no se construye imagen ni se despliega. El bloqueo se aplica en el pipeline y no en las fusiones, de modo que se respeta DEC-003.
+
+  | Evento | Puerta | Etiquetas de imagen en GHCR | Despliegue en Render |
+  |---|---|---|---|
+  | Push a `trunk` | Lint y Pytest | `trunk`, `sha-<commit>` | Preproducción |
+  | Push a `main` | Lint, Pytest, Selenium y flujo de ramas | `latest`, `sha-<commit>` | Producción |
+  | Etiqueta `vX.Y.Z` | Lint y Pytest | `X.Y.Z`, `X.Y`, `sha-<commit>` | Ninguno (`main` ya desplegó ese commit) |
+
+  - **Seguridad:** Trivy analiza el repositorio en cada push (solo informa) y analiza la imagen antes de publicarla; una vulnerabilidad CRÍTICA con corrección disponible detiene el pipeline. Los resultados se publican en la pestaña Security de GitHub.
+  - **Calidad:** Pytest envía la cobertura a Codacy y conserva los informes de tests como artefacto.
+  - **Registro:** las imágenes se publican en GitHub Container Registry (GHCR), en `ghcr.io/egc-evalhub/evalhub`. No requiere una cuenta externa ni secretos adicionales, y las imágenes quedan en la organización `egc-evalhub`, junto al código.
+  - **Despliegue:** Render despliega la etiqueta inmutable `sha-<commit>` mediante el deploy hook de cada servicio, de forma que se ejecuta exactamente la imagen analizada.
+  - Revierte parcialmente el punto de PROP-003 que eliminaba los workflows heredados de Docker Hub y webhook: se recupera la publicación de imágenes, ahora condicionada a la CI y al análisis de seguridad.
+  - La configuración se describe en `docs/despliegue/cd-render.md`.
+- **Pendiente:** ratificación del equipo.
+
 ## Acuerdos del 29/11/2026
 
 ### DEC-005 — Descomposición de Features en tareas atómicas

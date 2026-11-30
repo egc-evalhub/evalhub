@@ -1,0 +1,318 @@
+#
+# EvalHub - Delivery and Deployment
+#
+# Continuous delivery (GitHub Container Registry, ghcr.io) and continuous
+# deployment (Render). The CI
+# workflows are reused as gates: if any of them fails, no image is built,
+# pushed or deployed. Team policy DEC-003 has no pull requests, so the block
+# happens here, in the pipeline, instead of on merges.
+#
+# | Event            | Gate                                       | Image tags pushed         | Deploy        |
+# |------------------|--------------------------------------------|---------------------------|---------------|
+# | push to trunk    | lint + pytest                              | trunk, sha-<short>        | preproduction |
+# | push to main     | lint + pytest + selenium + branch flow     | latest, sha-<short>       | production    |
+# | push tag vX.Y.Z  | lint + pytest                              | X.Y.Z, X.Y, sha-<short>   | none (*)      |
+#
+# (*) A release tag points at a commit that main already deployed, so the tag
+#     only publishes the versioned image.
+#
+# Every image is scanned with Trivy before it is pushed: a CRITICAL
+# vulnerability with a known fix stops the pipeline. Render deploys the
+# immutable sha-<short> tag through the service deploy hook, so what runs is
+# exactly what was scanned.
+# workflow_dispatch re-runs the pipeline for the selected ref with the same
+# rules. Setup: docs/despliegue/cd-render.md.
+#
+# Images go to ghcr.io/<owner>/<repo> (lowercased) and are pushed with the
+# built-in GITHUB_TOKEN, so no external registry account or secret is needed.
+# After the first publish, an organisation owner must make the package public
+# once: Render pulls the image without credentials.
+#
+
+name: Delivery and Deployment
+
+on:
+  push:
+    branches: [trunk, main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs for the same ref queue instead of cancelling: a deploy must never be
+# interrupted midway.
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ------------------------------------------------------------------ gate --
+  lint:
+    name: Gate / lint
+    uses: ./.github/workflows/CI_lint.yml
+    permissions:
+      contents: read
+
+  pytest:
+    name: Gate / pytest
+    uses: ./.github/workflows/CI_pytest.yml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  selenium:
+    name: Gate / selenium
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/CI_selenium.yml
+    permissions:
+      contents: read
+
+  branch-flow:
+    name: Gate / branch flow
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/CI_branch_flow.yml
+    permissions:
+      contents: read
+
+  # ------------------------------------------------- build, scan and push --
+  build:
+    name: Build, scan and push the image
+    needs: [lint, pytest, selenium, branch-flow]
+    # Any failed gate stops the pipeline here. selenium and branch-flow may be
+    # skipped outside main, but on main both must have succeeded.
+    if: >-
+      ${{ !cancelled()
+      && needs.lint.result == 'success'
+      && needs.pytest.result == 'success'
+      && (needs.selenium.result == 'success' || needs.selenium.result == 'skipped')
+      && (needs.branch-flow.result == 'success' || needs.branch-flow.result == 'skipped')
+      && (github.ref != 'refs/heads/main'
+          || (needs.selenium.result == 'success' && needs.branch-flow.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+
+    steps:
+      # GHCR requires lowercase names, and the repository may contain capitals.
+      # ref is the tag Render deploys: metadata-action shortens the SHA to 7
+      # characters by default, so both names match.
+      - name: Compute the image name
+        id: image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "ref=$IMAGE:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # latest=false: a release tag must not move the latest tag, which is
+      # reserved for what main deployed to production. The generated OCI
+      # labels include org.opencontainers.image.source, which links the
+      # package to this repository.
+      - name: Compute image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=trunk,enable=${{ github.ref == 'refs/heads/trunk' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-,format=short
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the image for scanning
+        id: build-scan
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/images/Dockerfile.render
+          load: true
+          push: false
+          tags: evalhub:scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Blocking security gate: a CRITICAL vulnerability with a known fix
+      # fails the job, so the image is never pushed nor deployed.
+      - name: Scan the image (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: evalhub:scan
+          scanners: vuln,secret
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Generate the image SARIF report
+        if: always() && steps.build-scan.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: evalhub:scan
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '0'
+
+      - name: Upload the image report to GitHub code scanning
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      # Same Dockerfile and context: every layer comes from the cache, so this
+      # pushes the image that was just scanned.
+      - name: Push the image to GitHub Container Registry
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/images/Dockerfile.render
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write the job summary
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "## Image published"
+            echo "Deployable reference: \`$IMAGE\`"
+            echo
+            echo "Tags:"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- deploy --
+  deploy-preproduction:
+    name: Deploy to preproduction
+    needs: build
+    if: github.ref == 'refs/heads/trunk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: preproduction
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Trigger the Render deploy
+        id: deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the preproduction environment."
+            exit 1
+          fi
+          encoded=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$IMAGE")
+          curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
+          echo
+          echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
+          echo "## Preproduction deploy requested" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Render answers the hook at once and deploys in the background, keeping
+      # the previous version online until the new one is healthy. This only
+      # confirms that the service answers HTTP 200; the deployed version is
+      # shown in the Render dashboard.
+      - name: Smoke check
+        env:
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::Variable RENDER_APP_URL is not set in the preproduction environment; smoke check skipped."
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$APP_URL" || true)
+            echo "Attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Smoke check passed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::$APP_URL did not answer HTTP 200 within 10 minutes."
+          exit 1
+
+  deploy-production:
+    name: Deploy to production
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Trigger the Render deploy
+        id: deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the production environment."
+            exit 1
+          fi
+          encoded=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$IMAGE")
+          curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
+          echo
+          echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
+          echo "## Production deploy requested" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke check
+        env:
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::Variable RENDER_APP_URL is not set in the production environment; smoke check skipped."
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$APP_URL" || true)
+            echo "Attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Smoke check passed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::$APP_URL did not answer HTTP 200 within 10 minutes."
+          exit 1
