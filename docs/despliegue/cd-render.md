@@ -60,8 +60,11 @@ Si el secreto `CODACY_PROJECT_TOKEN` no está configurado, el envío de cobertur
 
 ### 1. Docker Hub
 
-1. Crear el repositorio público `evalhub` en la cuenta de Docker Hub del equipo.
-2. En **Account settings → Personal access tokens**, generar un token con permiso *Read & Write*.
+Las imágenes se publican en una **cuenta de Docker Hub compartida por el equipo** (por ejemplo `evalhubteam`), no en la cuenta personal de un miembro. Una organización de Docker Hub requiere un plan de pago (Team o Business), mientras que una cuenta gratuita con un repositorio público es suficiente. La organización `egc-evalhub` de GitHub no existe en Docker Hub.
+
+1. Crear la cuenta compartida con un correo al que tenga acceso el equipo y guardar sus credenciales en un lugar común y seguro.
+2. Crear en ella el repositorio **público** `evalhub`.
+3. En **Account settings → Personal access tokens**, generar un token con permiso *Read & Write*. El workflow solo usa este token, nunca la contraseña de la cuenta.
 
 ### 2. Codacy
 
@@ -74,10 +77,10 @@ En **Settings → Secrets and variables → Actions**:
 
 | Tipo | Nombre | Valor |
 |---|---|---|
-| Secreto | `DOCKERHUB_USERNAME` | Usuario de Docker Hub |
+| Secreto | `DOCKERHUB_USERNAME` | Usuario de la cuenta compartida de Docker Hub |
 | Secreto | `DOCKERHUB_TOKEN` | Token del paso 1 |
 | Secreto | `CODACY_PROJECT_TOKEN` | Token del paso 2 |
-| Variable | `DOCKERHUB_IMAGE` | `<usuario>/evalhub` |
+| Variable | `DOCKERHUB_IMAGE` | `<cuenta-equipo>/evalhub` |
 
 El nombre de la imagen es una variable y no un secreto: GitHub descarta las salidas de los jobs que contienen secretos, y el workflow necesita ese nombre en varios jobs.
 
@@ -89,8 +92,8 @@ Crear dos Web Services con **New → Web Service → Deploy an existing image**:
 
 | Servicio | Imagen |
 |---|---|
-| Preproducción | `docker.io/<usuario>/evalhub:trunk` |
-| Producción | `docker.io/<usuario>/evalhub:latest` |
+| Preproducción | `docker.io/<cuenta-equipo>/evalhub:trunk` |
+| Producción | `docker.io/<cuenta-equipo>/evalhub:latest` |
 
 En ambos, el puerto es `80` y las variables de entorno son las siguientes (valores de cada entorno):
 
