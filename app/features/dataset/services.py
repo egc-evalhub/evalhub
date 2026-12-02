@@ -7,6 +7,7 @@ from typing import Optional
 
 from flask import request
 from splent_framework.services.BaseService import BaseService
+from werkzeug.utils import secure_filename
 
 from app.features.auth.services import AuthenticationService
 from app.features.dataset.models import DataSet, DSMetaData, DSViewRecord
@@ -18,6 +19,7 @@ from app.features.dataset.repositories import (
     DSMetaDataRepository,
     DSViewRecordRepository,
 )
+from app.features.dataset.validators import validate_jsonl
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
 from app.features.hubfile.repositories import (
     HubfileDownloadRecordRepository,
@@ -167,8 +169,81 @@ class DataSetService(BaseService):
             "filename": filename,
         }
 
+    def save_temp_files(self, files, current_user) -> dict:
+        """Validate and persist one or more UVL or JSONL temporary files.
+
+        Every file is validated before any file is written. JSONL identifiers
+        must be unique across the complete request, not only within one file.
+        """
+        uploads = [file for file in files if file and file.filename]
+        if not uploads:
+            return {"status": "error", "code": 400, "message": "No valid file"}
+
+        validated_uploads = []
+        validation_errors = []
+        seen_ids: dict[str, tuple[str, int]] = {}
+
+        for file in uploads:
+            filename = secure_filename(file.filename)
+            extension = os.path.splitext(filename)[1].lower()
+
+            if not filename or extension not in {".uvl", ".jsonl"}:
+                validation_errors.append(f"{file.filename}: unsupported file type")
+                continue
+
+            if extension == ".jsonl":
+                content = file.stream.read()
+                file.stream.seek(0)
+                validation_errors.extend(validate_jsonl(content, filename, seen_ids))
+
+            validated_uploads.append((file, filename, extension))
+
+        if validation_errors:
+            return {
+                "status": "error",
+                "code": 400,
+                "message": validation_errors[0],
+                "errors": validation_errors,
+            }
+
+        temp_folder = current_user.temp_folder()
+        os.makedirs(temp_folder, exist_ok=True)
+        saved_paths = []
+        saved_filenames = []
+
+        try:
+            for file, original_filename, _extension in validated_uploads:
+                filename = original_filename
+                target = os.path.join(temp_folder, filename)
+                if os.path.exists(target):
+                    base, ext = os.path.splitext(filename)
+                    index = 1
+                    while os.path.exists(os.path.join(temp_folder, f"{base} ({index}){ext}")):
+                        index += 1
+                    filename = f"{base} ({index}){ext}"
+                    target = os.path.join(temp_folder, filename)
+
+                file.save(target)
+                saved_paths.append(target)
+                saved_filenames.append(filename)
+        except Exception as exc:
+            for path in saved_paths:
+                if os.path.exists(path):
+                    os.remove(path)
+            return {"status": "error", "code": 500, "message": str(exc)}
+
+        result = {
+            "status": "ok",
+            "code": 200,
+            "message": "Files uploaded and validated successfully",
+            "filenames": saved_filenames,
+        }
+        if len(saved_filenames) == 1:
+            result["filename"] = saved_filenames[0]
+        return result
+
     def delete_temp_file(self, filename: str, current_user) -> dict:
-        """Remove a previously-uploaded UVL from the user's temp folder."""
+        """Remove a previously uploaded dataset file from the user's temp folder."""
         if not filename:
             return {"status": "error", "code": 400, "error": "Error: filename missing"}
         target = os.path.join(current_user.temp_folder(), filename)

@@ -62,10 +62,15 @@ def list_dataset():
 @dataset_bp.route("/dataset/file/upload", methods=["POST"])
 @login_required
 def upload():
-    result = dataset_service.save_temp_uvl(request.files.get("file"), current_user)
+    files = request.files.getlist("file") + request.files.getlist("files")
+    result = dataset_service.save_temp_files(files, current_user)
     payload = {"message": result["message"]}
     if "filename" in result:
         payload["filename"] = result["filename"]
+    if "filenames" in result:
+        payload["filenames"] = result["filenames"]
+    if "errors" in result:
+        payload["errors"] = result["errors"]
     return jsonify(payload), result["code"]
 
 

@@ -5,6 +5,7 @@ file endpoints) as well as the ``/api/v1/datasets`` REST resource.
 """
 
 import io
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -154,7 +155,7 @@ def test_upload_dataset_rejects_a_form_that_fails_validation(test_client):
     assert "desc" in errors
 
 
-def test_temp_file_upload_rejects_anything_that_is_not_uvl(test_client, monkeypatch, tmp_path):
+def test_temp_file_upload_rejects_an_unsupported_extension(test_client, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _signup(test_client)
 
@@ -165,7 +166,7 @@ def test_temp_file_upload_rejects_anything_that_is_not_uvl(test_client, monkeypa
     )
 
     assert response.status_code == 400
-    assert response.get_json()["message"] == "No valid file"
+    assert response.get_json()["message"] == "notes.txt: unsupported file type"
 
 
 def test_temp_uvl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch, tmp_path):
@@ -189,6 +190,82 @@ def test_temp_uvl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch
     missing = test_client.post("/dataset/file/delete", json={"file": filename})
     assert missing.status_code == 404
     assert missing.get_json()["error"] == "Error: File not found"
+
+
+def test_valid_jsonl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    content = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+
+    upload = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(content), "cases.jsonl")},
+        content_type="multipart/form-data",
+    )
+
+    assert upload.status_code == 200
+    assert upload.get_json()["filename"] == "cases.jsonl"
+    assert upload.get_json()["filenames"] == ["cases.jsonl"]
+
+    deleted = test_client.post("/dataset/file/delete", json={"file": "cases.jsonl"})
+    assert deleted.status_code == 200
+
+
+def test_multiple_jsonl_files_are_validated_and_uploaded_together(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    first = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+    second = b'{"id":"case-2","input":"Other","expected_output":"Result"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": [(io.BytesIO(first), "first.jsonl"), (io.BytesIO(second), "second.jsonl")]},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filenames"] == ["first.jsonl", "second.jsonl"]
+
+
+def test_uvl_and_jsonl_files_can_be_uploaded_together(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    jsonl = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={
+            "file": [
+                (io.BytesIO(b"features\n\tRoot\n"), "model.uvl"),
+                (io.BytesIO(jsonl), "cases.jsonl"),
+            ]
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filenames"] == ["model.uvl", "cases.jsonl"]
+
+
+def test_invalid_jsonl_reports_file_and_line_without_saving_files(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    valid = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+    invalid = b'{"id":"case-2","input":"Other"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": [(io.BytesIO(valid), "valid.jsonl"), (io.BytesIO(invalid), "invalid.jsonl")]},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["errors"] == ["invalid.jsonl: line 1: missing required fields: expected_output"]
+
+    with test_client.application.app_context():
+        user = UserRepository().get_by_id(user_id)
+        assert not os.path.exists(user.temp_folder())
 
 
 def test_temp_file_delete_redirects_anonymous_visitors_to_login(test_client):
