@@ -13,6 +13,7 @@ def index():
         "explore/index.html",
         form=ExploreForm(),
         query=request.args.get("query", ""),
+        available_tags=explore_service.available_tags(),
     )
 
 

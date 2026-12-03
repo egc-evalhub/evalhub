@@ -90,6 +90,42 @@
 
                     <div class="row">
 
+                        <div class="col-12">
+                            <div class="mb-3">
+                                <label class="form-label" for="author">Filter by author (name, affiliation or ORCID)</label>
+                                <input class="form-control" id="author" name="author" type="text" autocomplete="off">
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="date_from">Published from</label>
+                                <input class="form-control" id="date_from" name="date_from" type="date">
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="date_to">Published until</label>
+                                <input class="form-control" id="date_to" name="date_to" type="date">
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <div class="mb-3">
+                                <label class="form-label" for="tags">Filter by tags (hold Ctrl or Cmd to select several)</label>
+                                <select class="form-control" id="tags" name="tags" multiple size="5">
+                                    {% for tag in available_tags %}
+                                        <option value="{{ tag }}">{{ tag }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <div class="row">
+
                         <div class="col-6">
 
                             <div>

@@ -9,6 +9,79 @@ document.addEventListener('DOMContentLoaded', () => {
     send_query();
 });
 
+// Default value of every filter. A filter equal to its default is left out of
+// the URL, so a plain /explore stays clean.
+const FILTER_DEFAULTS = {
+    query: '',
+    publication_type: 'any',
+    sorting: 'newest',
+    author: '',
+    date_from: '',
+    date_to: '',
+};
+
+function selected_tags() {
+    return Array.from(document.querySelector('#tags').selectedOptions).map(option => option.value);
+}
+
+function get_search_criteria() {
+    return {
+        query: document.querySelector('#query').value,
+        publication_type: document.querySelector('#publication_type').value,
+        sorting: document.querySelector('[name="sorting"]:checked').value,
+        author: document.querySelector('#author').value,
+        date_from: document.querySelector('#date_from').value,
+        date_to: document.querySelector('#date_to').value,
+        tags: selected_tags(),
+    };
+}
+
+function build_search_params(criteria) {
+    const params = new URLSearchParams();
+    Object.keys(FILTER_DEFAULTS).forEach(key => {
+        const value = (criteria[key] || '').trim();
+        if (value !== '' && value !== FILTER_DEFAULTS[key]) {
+            params.set(key, value);
+        }
+    });
+    (criteria.tags || []).forEach(tag => params.append('tags', tag));
+    return params;
+}
+
+function update_url(criteria) {
+    const queryString = build_search_params(criteria).toString();
+    const url = window.location.pathname + (queryString ? `?${queryString}` : '');
+    window.history.replaceState(null, '', url);
+}
+
+function apply_url_params() {
+    const params = new URLSearchParams(window.location.search);
+
+    ['query', 'author', 'date_from', 'date_to'].forEach(key => {
+        if (params.has(key)) {
+            document.getElementById(key).value = params.get(key);
+        }
+    });
+
+    const publicationType = document.getElementById('publication_type');
+    if (params.has('publication_type')
+        && Array.from(publicationType.options).some(option => option.value === params.get('publication_type'))) {
+        publicationType.value = params.get('publication_type');
+    }
+
+    const sorting = params.get('sorting');
+    if (sorting) {
+        document.querySelectorAll('[name="sorting"]').forEach(option => {
+            option.checked = option.value === sorting;
+        });
+    }
+
+    const tags = params.getAll('tags');
+    Array.from(document.querySelector('#tags').options).forEach(option => {
+        option.selected = tags.includes(option.value);
+    });
+}
+
 function send_query() {
 
     console.log("send query...")
@@ -32,14 +105,11 @@ function send_query() {
         ['input', 'change'].forEach(eventType => filter.addEventListener(eventType, () => {
             const csrfToken = document.getElementById('csrf_token').value;
 
-            const searchCriteria = {
-                csrf_token: csrfToken,
-                query: document.querySelector('#query').value,
-                publication_type: document.querySelector('#publication_type').value,
-                sorting: document.querySelector('[name="sorting"]:checked').value,
-            };
+            const criteria = get_search_criteria();
+            const searchCriteria = {csrf_token: csrfToken, ...criteria};
 
-            console.log(document.querySelector('#publication_type').value);
+            // Keep the address bar in sync so the search can be shared.
+            update_url(criteria);
 
             if (inFlightController !== null) {
                 inFlightController.abort();
@@ -169,9 +239,13 @@ function formatDate(dateString) {
 }
 
 function set_tag_as_query(tagName) {
-    const queryInput = document.getElementById('query');
-    queryInput.value = tagName.trim();
-    queryInput.dispatchEvent(new Event('input', {bubbles: true}));
+    // Clicking a tag badge adds it to the tag filter.
+    const tagsSelect = document.getElementById('tags');
+    const option = Array.from(tagsSelect.options).find(opt => opt.value.toLowerCase() === tagName.trim().toLowerCase());
+    if (option) {
+        option.selected = true;
+        tagsSelect.dispatchEvent(new Event('change', {bubbles: true}));
+    }
 }
 
 function set_publication_type_as_query(publicationType) {
@@ -204,6 +278,14 @@ function clearFilters() {
     publicationTypeSelect.value = "any"; // replace "any" with whatever your default value is
     // publicationTypeSelect.dispatchEvent(new Event('input', {bubbles: true}));
 
+    // Reset the author, date range and tag filters
+    document.querySelector('#author').value = "";
+    document.querySelector('#date_from').value = "";
+    document.querySelector('#date_to').value = "";
+    Array.from(document.querySelector('#tags').options).forEach(option => {
+        option.selected = false;
+    });
+
     // Reset the sorting option
     let sortingOptions = document.querySelectorAll('[name="sorting"]');
     sortingOptions.forEach(option => {
@@ -219,18 +301,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!on_explore_page()) return;
 
-    let urlParams = new URLSearchParams(window.location.search);
-    let queryParam = urlParams.get('query');
-
-    if (queryParam && queryParam.trim() !== '') {
-
-        const queryInput = document.getElementById('query');
-        queryInput.value = queryParam
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-        console.log("throw event");
-
-    } else {
-        const queryInput = document.getElementById('query');
-        queryInput.dispatchEvent(new Event('input', {bubbles: true}));
-    }
+    // Restore the filters carried by the URL (shared searches) and run the search.
+    apply_url_params();
+    document.getElementById('query').dispatchEvent(new Event('input', {bubbles: true}));
 });
