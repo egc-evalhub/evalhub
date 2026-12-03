@@ -381,3 +381,17 @@ def test_upload_dataset_rejects_a_form_that_names_a_file_that_was_never_uploaded
 
     assert result["status"] == "error" and result["code"] == 400
     assert DataSetRepository().model.query.filter_by(user_id=owner.id).count() == 0
+
+
+def test_feature_model_form_reads_the_uvl_version_sent_by_the_upload_page(test_app, clean_database):
+    """The upload page posts ``feature_models-<n>-version``; it used to post ``uvl_version`` and was lost."""
+    from werkzeug.datastructures import MultiDict
+
+    from app.features.dataset.forms import DataSetForm
+
+    with test_app.test_request_context("/dataset/upload", method="POST"):
+        form = DataSetForm(
+            formdata=MultiDict({"feature_models-0-uvl_filename": "a.uvl", "feature_models-0-version": "1.5"}),
+            meta={"csrf": False},
+        )
+        assert form.feature_models[0].get_fmmetadata()["uvl_version"] == "1.5"
