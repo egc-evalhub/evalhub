@@ -308,3 +308,92 @@ def test_api_returns_a_single_dataset_or_404(test_client):
     missing = test_client.get(f"/api/v1/datasets/{dataset_id + 999}")
     assert missing.status_code == 404
     assert missing.get_json()["message"] == "DataSet not found"
+
+
+class _FakeZenodo:
+    """Stands in for ZenodoService so the upload route never calls the network."""
+
+    uploaded = []
+
+    def create_new_deposition(self, dataset):
+        return {"id": 4242, "conceptrecid": 1}
+
+    def upload_file(self, dataset, deposition_id, feature_model):
+        self.uploaded.append(feature_model.fm_meta_data.uvl_filename)
+
+    def publish_deposition(self, deposition_id):
+        return {}
+
+    def get_doi(self, deposition_id):
+        return "10.5281/zenodo.4242"
+
+
+def test_a_dataset_can_be_uploaded_end_to_end_over_http(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    _FakeZenodo.uploaded = []
+    monkeypatch.setattr("app.features.zenodo.services.ZenodoService", _FakeZenodo)
+    user_id = _signup(test_client)
+
+    staged = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(b"features\n\tRoot\n"), "model.uvl")},
+        content_type="multipart/form-data",
+    )
+    assert staged.status_code == 200
+
+    response = test_client.post(
+        "/dataset/upload",
+        data={
+            "title": "Uploaded over HTTP",
+            "desc": "Created by the regression test",
+            "publication_type": PublicationType.NONE.value,
+            "tags": "uvl,test",
+            "feature_models-0-uvl_filename": staged.get_json()["filename"],
+            # The upload page always posts every per-file field, empty or not.
+            "feature_models-0-title": "A model",
+            "feature_models-0-desc": "Its description",
+            "feature_models-0-publication_type": PublicationType.NONE.value,
+            "feature_models-0-publication_doi": "",
+            "feature_models-0-tags": "",
+            "feature_models-0-version": "1.5",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["message"] == "Everything works!"
+    with test_client.application.app_context():
+        (dataset,) = DataSetRepository().model.query.filter_by(user_id=user_id).all()
+        assert dataset.ds_meta_data.title == "Uploaded over HTTP"
+        assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
+        assert dataset.feature_models[0].fm_meta_data.uvl_version == "1.5"
+        assert [file.name for file in dataset.files()] == ["model.uvl"]
+    assert _FakeZenodo.uploaded == ["model.uvl"]
+    assert (tmp_path / "uploads" / f"user_{user_id}" / "dataset_1" / "model.uvl").exists()
+
+
+def test_dataset_download_serves_a_zip_and_records_it_once_per_cookie(test_client, monkeypatch, tmp_path):
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    user_id = _signup(test_client)
+    with test_client.application.app_context():
+        dataset_id = _make_dataset(user_id, doi="10.1234/downloadable").id
+    folder = tmp_path / "uploads" / f"user_{user_id}" / f"dataset_{dataset_id}"
+    folder.mkdir(parents=True)
+    (folder / "file1.uvl").write_text("features\n\tRoot\n")
+
+    first = test_client.get(f"/dataset/download/{dataset_id}")
+    second = test_client.get(f"/dataset/download/{dataset_id}")
+
+    assert first.status_code == 200
+    assert first.mimetype == "application/zip"
+    assert "attachment" in first.headers["Content-Disposition"]
+    assert "download_cookie" in first.headers.get("Set-Cookie", "")
+    assert second.status_code == 200
+    from app.features.dataset.models import DSDownloadRecord
+
+    with test_client.application.app_context():
+        assert DSDownloadRecord.query.filter_by(dataset_id=dataset_id).count() == 1
+
+
+def test_dataset_download_returns_404_for_an_unknown_dataset(test_client):
+    assert test_client.get("/dataset/download/9999").status_code == 404
