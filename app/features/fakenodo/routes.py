@@ -1,0 +1,79 @@
+"""HTTP subset of the Zenodo depositions API used by EvalHub."""
+
+from flask import current_app, jsonify, request, url_for
+
+from app.features.fakenodo import fakenodo_bp
+from app.features.fakenodo.repositories import (
+    DepositionNotFoundError,
+    FakenodoStorageError,
+    PublishedDepositionError,
+)
+from app.features.fakenodo.services import FakenodoService, InvalidDepositionPayloadError
+
+API_PATH = "/api/deposit/depositions"
+
+
+def _service() -> FakenodoService:
+    return FakenodoService(current_app.extensions["fakenodo_repository"])
+
+
+def _with_links(deposition: dict) -> dict:
+    result = dict(deposition)
+    deposition_id = deposition["id"]
+    result["links"] = {
+        "self": url_for("fakenodo.get_deposition", deposition_id=deposition_id, _external=True),
+        "files": f"{url_for('fakenodo.get_deposition', deposition_id=deposition_id, _external=True)}/files",
+        "publish": (
+            f"{url_for('fakenodo.get_deposition', deposition_id=deposition_id, _external=True)}/actions/publish"
+        ),
+    }
+    return result
+
+
+@fakenodo_bp.route(API_PATH, methods=["POST"], strict_slashes=False)
+def create_deposition():
+    if request.content_length:
+        payload = request.get_json(silent=True)
+        if payload is None:
+            raise InvalidDepositionPayloadError("The request body must contain valid JSON")
+    else:
+        payload = {}
+    deposition = _service().create_deposition(payload)
+    return jsonify(_with_links(deposition)), 201
+
+
+@fakenodo_bp.route(API_PATH, methods=["GET"], strict_slashes=False)
+def list_depositions():
+    return jsonify([_with_links(deposition) for deposition in _service().list_depositions()])
+
+
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>", methods=["GET"])
+def get_deposition(deposition_id: int):
+    return jsonify(_with_links(_service().get_deposition(deposition_id)))
+
+
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>", methods=["DELETE"])
+def delete_deposition(deposition_id: int):
+    _service().delete_deposition(deposition_id)
+    return "", 204
+
+
+@fakenodo_bp.errorhandler(InvalidDepositionPayloadError)
+def invalid_payload(error):
+    return jsonify({"error": "invalid_payload", "message": str(error)}), 400
+
+
+@fakenodo_bp.errorhandler(DepositionNotFoundError)
+def deposition_not_found(error):
+    return jsonify({"error": "not_found", "message": str(error)}), 404
+
+
+@fakenodo_bp.errorhandler(PublishedDepositionError)
+def published_deposition(error):
+    return jsonify({"error": "published_deposition", "message": str(error)}), 409
+
+
+@fakenodo_bp.errorhandler(FakenodoStorageError)
+def storage_error(error):
+    current_app.logger.error("Fakenodo storage failure: %s", error)
+    return jsonify({"error": "storage_error", "message": "Fakenodo storage is unavailable"}), 500
