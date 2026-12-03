@@ -42,6 +42,7 @@ entrypoint.sh
 # Temporary & test files
 # ==========================
 uploads/
+instance/
 test_file.txt
 
 # ==========================
