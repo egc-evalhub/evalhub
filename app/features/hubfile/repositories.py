@@ -4,8 +4,7 @@ from sqlalchemy import func
 from app import db
 from app.features.auth.models import User
 from app.features.dataset.models import DataSet
-from app.features.featuremodel.models import FeatureModel
-from app.features.hubfile.models import Hubfile, HubfileDownloadRecord, HubfileViewRecord
+from app.features.hubfile.models import EvalFileMetaData, Hubfile, HubfileDownloadRecord, HubfileViewRecord
 
 
 class HubfileRepository(BaseRepository):
@@ -15,15 +14,30 @@ class HubfileRepository(BaseRepository):
     def get_owner_user_by_hubfile(self, hubfile: Hubfile) -> User:
         return (
             db.session.query(User)
-            .join(DataSet)
-            .join(FeatureModel)
-            .join(Hubfile)
+            .join(DataSet, DataSet.user_id == User.id)
+            .join(Hubfile, Hubfile.data_set_id == DataSet.id)
             .filter(Hubfile.id == hubfile.id)
             .first()
         )
 
     def get_dataset_by_hubfile(self, hubfile: Hubfile) -> DataSet:
-        return db.session.query(DataSet).join(FeatureModel).join(Hubfile).filter(Hubfile.id == hubfile.id).first()
+        return (
+            db.session.query(DataSet)
+            .join(Hubfile, Hubfile.data_set_id == DataSet.id)
+            .filter(Hubfile.id == hubfile.id)
+            .first()
+        )
+
+    def get_by_dataset(self, dataset_id: int) -> list[Hubfile]:
+        return self.model.query.filter_by(data_set_id=dataset_id).order_by(self.model.id).all()
+
+
+class EvalFileMetaDataRepository(BaseRepository):
+    def __init__(self):
+        super().__init__(EvalFileMetaData)
+
+    def get_by_file(self, file_id: int) -> EvalFileMetaData | None:
+        return self.model.query.filter_by(file_id=file_id).first()
 
 
 class HubfileViewRecordRepository(BaseRepository):

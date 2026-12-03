@@ -29,6 +29,34 @@ class PublicationType(Enum):
     OTHER = "other"
 
 
+class DataSetType(Enum):
+    """Kind of dataset stored in the hub. UVL is kept for backwards compatibility."""
+
+    UVL = "uvl"
+    EVAL = "eval"
+
+
+class EvalTaskType(Enum):
+    """Task evaluated by an EvalHub dataset."""
+
+    CLASSIFICATION = "classification"
+    QUESTION_ANSWERING = "question_answering"
+    GENERATION = "generation"
+    SUMMARIZATION = "summarization"
+    TRANSLATION = "translation"
+    MULTIPLE_CHOICE = "multiple_choice"
+    OTHER = "other"
+
+
+def enum_values(enum_class):
+    """Store the enum *values* (``"uvl"``) instead of their names (``"UVL"``)."""
+    return [member.value for member in enum_class]
+
+
+def split_csv(value):
+    return [item.strip() for item in value.split(",") if item.strip()] if value else []
+
+
 class Author(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
@@ -70,15 +98,29 @@ class DataSet(db.Model):
 
     ds_meta_data_id = db.Column(db.Integer, db.ForeignKey("ds_meta_data.id"), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    dataset_type = db.Column(
+        SQLAlchemyEnum(DataSetType, native_enum=False, length=10, values_callable=enum_values),
+        nullable=False,
+        default=DataSetType.UVL,
+        server_default=DataSetType.UVL.value,
+    )
 
     ds_meta_data = db.relationship("DSMetaData", backref=db.backref("data_set", uselist=False))
     feature_models = db.relationship("FeatureModel", backref="data_set", lazy=True, cascade="all, delete")
+    hubfiles = db.relationship("Hubfile", backref="data_set", lazy=True, cascade="all, delete", order_by="Hubfile.id")
+    eval_meta_data = db.relationship("EvalMetaData", backref="data_set", uselist=False, cascade="all, delete-orphan")
 
     def name(self):
         return self.ds_meta_data.title
 
+    def is_uvl(self):
+        return self.dataset_type == DataSetType.UVL
+
+    def is_eval(self):
+        return self.dataset_type == DataSetType.EVAL
+
     def files(self):
-        return [file for fm in self.feature_models for file in fm.files]
+        return list(self.hubfiles)
 
     def delete(self):
         db.session.delete(self)
@@ -93,10 +135,10 @@ class DataSet(db.Model):
         return None
 
     def get_files_count(self):
-        return sum(len(fm.files) for fm in self.feature_models)
+        return len(self.hubfiles)
 
     def get_file_total_size(self):
-        return sum(file.size for fm in self.feature_models for file in fm.files)
+        return sum(file.size for file in self.hubfiles)
 
     def get_file_total_size_for_human(self):
         from app.features.dataset.services import SizeService
@@ -112,6 +154,7 @@ class DataSet(db.Model):
         return {
             "title": self.ds_meta_data.title,
             "id": self.id,
+            "dataset_type": self.dataset_type.value if self.dataset_type else DataSetType.UVL.value,
             "created_at": self.created_at,
             "created_at_timestamp": int(self.created_at.timestamp()),
             "description": self.ds_meta_data.description,
@@ -123,14 +166,57 @@ class DataSet(db.Model):
             "url": self.get_uvlhub_doi(),
             "download": f'{request.host_url.rstrip("/")}/dataset/download/{self.id}',
             "zenodo": self.get_zenodo_url(),
-            "files": [file.to_dict() for fm in self.feature_models for file in fm.files],
+            "files": [file.to_dict() for file in self.hubfiles],
             "files_count": self.get_files_count(),
             "total_size_in_bytes": self.get_file_total_size(),
             "total_size_in_human_format": self.get_file_total_size_for_human(),
+            "eval_meta_data": self.eval_meta_data.to_dict() if self.eval_meta_data else None,
         }
 
     def __repr__(self):
         return f"DataSet<{self.id}>"
+
+
+class EvalMetaData(db.Model):
+    """Evaluation metadata of an EvalHub dataset (one row per ``DataSet`` of type ``eval``).
+
+    Records inside the JSONL files follow a fixed schema (``id``, ``input``,
+    ``expected_output``), so only descriptive metadata is stored here.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    data_set_id = db.Column(db.Integer, db.ForeignKey("data_set.id"), nullable=False, unique=True)
+    task_type = db.Column(
+        SQLAlchemyEnum(EvalTaskType, native_enum=False, length=30, values_callable=enum_values),
+        nullable=False,
+    )
+    languages = db.Column(db.String(120), nullable=False)
+    evaluation_metrics = db.Column(db.String(255))
+    categories = db.Column(db.String(255))
+    license = db.Column(db.String(120))
+    source_url = db.Column(db.String(255))
+
+    def get_languages(self):
+        return split_csv(self.languages)
+
+    def get_evaluation_metrics(self):
+        return split_csv(self.evaluation_metrics)
+
+    def get_categories(self):
+        return split_csv(self.categories)
+
+    def to_dict(self):
+        return {
+            "task_type": self.task_type.value if self.task_type else None,
+            "languages": self.get_languages(),
+            "evaluation_metrics": self.get_evaluation_metrics(),
+            "categories": self.get_categories(),
+            "license": self.license,
+            "source_url": self.source_url,
+        }
+
+    def __repr__(self):
+        return f"EvalMetaData<dataset={self.data_set_id}, task={self.task_type}>"
 
 
 class DSDownloadRecord(db.Model):

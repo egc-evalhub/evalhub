@@ -8,7 +8,7 @@ from splent_framework.seeders.BaseSeeder import BaseSeeder
 from app.features.auth.models import User
 from app.features.dataset.models import Author, DataSet, DSMetaData, DSMetrics, PublicationType
 from app.features.featuremodel.models import FeatureModel, FMMetaData
-from app.features.hubfile.models import Hubfile
+from app.features.hubfile.models import FileType, Hubfile
 
 
 class DataSetSeeder(BaseSeeder):
@@ -119,6 +119,8 @@ class DataSetSeeder(BaseSeeder):
                 name=file_name,
                 checksum=f"checksum{i+1}",
                 size=os.path.getsize(file_path),
+                data_set_id=dataset.id,
                 feature_model_id=feature_model.id,
+                file_type=FileType.UVL,
             )
             self.seed([uvl_file])
