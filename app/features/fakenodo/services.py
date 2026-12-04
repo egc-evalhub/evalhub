@@ -26,8 +26,13 @@ class InvalidFileUploadError(ValueError):
     pass
 
 
+class IncompleteDepositionError(ValueError):
+    pass
+
+
 class FakenodoService:
-    _upload_lock = RLock()
+    DOI_PREFIX = "10.5281/zenodo"
+    _mutation_lock = RLock()
 
     def __init__(self, repository: FakenodoRepository, files_path: str | Path | None = None):
         self.repository = repository
@@ -48,7 +53,7 @@ class FakenodoService:
         return self.repository.get(deposition_id).to_dict()
 
     def delete_deposition(self, deposition_id: int) -> None:
-        with self._upload_lock:
+        with self._mutation_lock:
             self.repository.delete(deposition_id)
             deposition_directory = self.files_path / str(deposition_id)
             try:
@@ -70,7 +75,7 @@ class FakenodoService:
         if not filename:
             raise InvalidFileUploadError("The uploaded file must have a valid filename")
 
-        with self._upload_lock:
+        with self._mutation_lock:
             deposition = self.repository.get(deposition_id)
             if deposition.state is DepositionState.PUBLISHED:
                 raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
@@ -96,6 +101,28 @@ class FakenodoService:
                 target_path.unlink(missing_ok=True)
                 raise
             return file_metadata
+
+    def publish_deposition(self, deposition_id: int) -> dict:
+        with self._mutation_lock:
+            deposition = self.repository.get(deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+            if not deposition.metadata:
+                raise IncompleteDepositionError("The deposition must contain metadata before publication")
+            if not deposition.files:
+                raise IncompleteDepositionError("The deposition must contain at least one file before publication")
+
+            doi = f"{self.DOI_PREFIX}.{deposition.id}"
+            published = self.repository.publish(
+                deposition.id,
+                doi=doi,
+                conceptrecid=deposition.id,
+            )
+            return {
+                "id": published.id,
+                "doi": published.doi,
+                "conceptrecid": published.conceptrecid,
+            }
 
     @staticmethod
     def _available_filename(filename: str, existing_names: set[str], directory: Path) -> str:

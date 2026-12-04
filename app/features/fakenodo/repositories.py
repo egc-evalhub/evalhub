@@ -64,10 +64,21 @@ class FakenodoRepository:
             self._save(data)
 
     def set_state(self, deposition_id: int, state: DepositionState) -> Deposition:
-        """Change state internally; the public publish endpoint is added in issue #15."""
+        """Change state internally for tests and future state transitions."""
         with self._lock:
             data = self._load()
             deposition = self._get_from_data(data, deposition_id).with_state(state)
+            data["depositions"][str(deposition_id)] = deposition.to_dict()
+            self._save(data)
+            return deposition
+
+    def publish(self, deposition_id: int, doi: str, conceptrecid: int) -> Deposition:
+        with self._lock:
+            data = self._load()
+            deposition = self._get_from_data(data, deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+            deposition = deposition.published(doi, conceptrecid)
             data["depositions"][str(deposition_id)] = deposition.to_dict()
             self._save(data)
             return deposition

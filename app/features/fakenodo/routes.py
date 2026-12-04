@@ -10,6 +10,7 @@ from app.features.fakenodo.repositories import (
 )
 from app.features.fakenodo.services import (
     FakenodoService,
+    IncompleteDepositionError,
     InvalidDepositionPayloadError,
     InvalidFileUploadError,
 )
@@ -75,6 +76,11 @@ def upload_file(deposition_id: int):
     return jsonify(file_metadata), 201
 
 
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/actions/publish", methods=["POST"])
+def publish_deposition(deposition_id: int):
+    return jsonify(_service().publish_deposition(deposition_id)), 202
+
+
 @fakenodo_bp.errorhandler(InvalidDepositionPayloadError)
 def invalid_payload(error):
     return jsonify({"error": "invalid_payload", "message": str(error)}), 400
@@ -83,6 +89,11 @@ def invalid_payload(error):
 @fakenodo_bp.errorhandler(InvalidFileUploadError)
 def invalid_file_upload(error):
     return jsonify({"error": "invalid_file_upload", "message": str(error)}), 400
+
+
+@fakenodo_bp.errorhandler(IncompleteDepositionError)
+def incomplete_deposition(error):
+    return jsonify({"error": "incomplete_deposition", "message": str(error)}), 400
 
 
 @fakenodo_bp.errorhandler(DepositionNotFoundError)

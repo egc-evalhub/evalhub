@@ -26,4 +26,9 @@ stored below `FAKENODO_FILES_PATH/<deposition-id>/`, and recorded in the JSON
 deposition metadata. Repeated names receive a numeric suffix rather than
 overwriting an existing file.
 
-Publication, DOI generation and versioning remain outside these tasks.
+Issue #15 adds `POST /<id>/actions/publish`. A draft must contain metadata and
+at least one file before it can be published. Its first publication generates
+the DOI `10.5281/zenodo.<id>` and uses the first deposition ID as the stable
+`conceptrecid` for later versions.
+
+Version creation remains outside these tasks.
