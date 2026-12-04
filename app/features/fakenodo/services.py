@@ -1,15 +1,37 @@
 """Business operations exposed by the Fakenodo API."""
 
-from app.features.fakenodo.repositories import FakenodoRepository
+import hashlib
+import os
+import shutil
+import uuid
+from pathlib import Path
+from threading import RLock
+
+from werkzeug.datastructures import FileStorage
+from werkzeug.utils import secure_filename
+
+from app.features.fakenodo.models import DepositionState
+from app.features.fakenodo.repositories import (
+    FakenodoRepository,
+    FakenodoStorageError,
+    PublishedDepositionError,
+)
 
 
 class InvalidDepositionPayloadError(ValueError):
     pass
 
 
+class InvalidFileUploadError(ValueError):
+    pass
+
+
 class FakenodoService:
-    def __init__(self, repository: FakenodoRepository):
+    _upload_lock = RLock()
+
+    def __init__(self, repository: FakenodoRepository, files_path: str | Path | None = None):
         self.repository = repository
+        self.files_path = Path(files_path or repository.storage_path.parent / "files")
 
     def create_deposition(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -26,4 +48,75 @@ class FakenodoService:
         return self.repository.get(deposition_id).to_dict()
 
     def delete_deposition(self, deposition_id: int) -> None:
-        self.repository.delete(deposition_id)
+        with self._upload_lock:
+            self.repository.delete(deposition_id)
+            deposition_directory = self.files_path / str(deposition_id)
+            try:
+                if deposition_directory.exists():
+                    shutil.rmtree(deposition_directory)
+            except OSError as exc:
+                raise FakenodoStorageError(f"Could not delete files for deposition {deposition_id}: {exc}") from exc
+
+    def upload_file(
+        self,
+        deposition_id: int,
+        upload: FileStorage | None,
+        requested_name: str | None = None,
+    ) -> dict:
+        if upload is None:
+            raise InvalidFileUploadError("A multipart file field named 'file' is required")
+
+        filename = secure_filename(requested_name or upload.filename or "")
+        if not filename:
+            raise InvalidFileUploadError("The uploaded file must have a valid filename")
+
+        with self._upload_lock:
+            deposition = self.repository.get(deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+
+            deposition_directory = self.files_path / str(deposition_id)
+            existing_names = {stored_file["filename"] for stored_file in deposition.files}
+            filename = self._available_filename(filename, existing_names, deposition_directory)
+            deposition_directory.mkdir(parents=True, exist_ok=True)
+
+            temporary_path = deposition_directory / f".{uuid.uuid4().hex}.uploading"
+            target_path = deposition_directory / filename
+            try:
+                upload.save(temporary_path)
+                file_metadata = self._metadata_for(temporary_path, filename)
+                os.replace(temporary_path, target_path)
+                self.repository.add_file(deposition_id, file_metadata)
+            except OSError as exc:
+                temporary_path.unlink(missing_ok=True)
+                target_path.unlink(missing_ok=True)
+                raise FakenodoStorageError(f"Could not store uploaded file: {exc}") from exc
+            except Exception:
+                temporary_path.unlink(missing_ok=True)
+                target_path.unlink(missing_ok=True)
+                raise
+            return file_metadata
+
+    @staticmethod
+    def _available_filename(filename: str, existing_names: set[str], directory: Path) -> str:
+        stem = Path(filename).stem
+        suffix = Path(filename).suffix
+        candidate = filename
+        index = 1
+        while candidate in existing_names or (directory / candidate).exists():
+            candidate = f"{stem} ({index}){suffix}"
+            index += 1
+        return candidate
+
+    @staticmethod
+    def _metadata_for(file_path: Path, filename: str) -> dict:
+        checksum = hashlib.md5()
+        with file_path.open("rb") as stored_file:
+            for chunk in iter(lambda: stored_file.read(1024 * 1024), b""):
+                checksum.update(chunk)
+        return {
+            "id": uuid.uuid4().hex,
+            "filename": filename,
+            "filesize": file_path.stat().st_size,
+            "checksum": f"md5:{checksum.hexdigest()}",
+        }

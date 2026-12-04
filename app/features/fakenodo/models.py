@@ -58,6 +58,13 @@ class Deposition:
             modified=utc_now(),
         )
 
+    def with_file(self, file_metadata: dict) -> "Deposition":
+        return replace(
+            self,
+            files=[*deepcopy(self.files), deepcopy(file_metadata)],
+            modified=utc_now(),
+        )
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,

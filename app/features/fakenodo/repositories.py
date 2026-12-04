@@ -16,6 +16,10 @@ class PublishedDepositionError(RuntimeError):
     pass
 
 
+class DuplicateFilenameError(RuntimeError):
+    pass
+
+
 class FakenodoStorageError(RuntimeError):
     pass
 
@@ -64,6 +68,20 @@ class FakenodoRepository:
         with self._lock:
             data = self._load()
             deposition = self._get_from_data(data, deposition_id).with_state(state)
+            data["depositions"][str(deposition_id)] = deposition.to_dict()
+            self._save(data)
+            return deposition
+
+    def add_file(self, deposition_id: int, file_metadata: dict) -> Deposition:
+        with self._lock:
+            data = self._load()
+            deposition = self._get_from_data(data, deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+            filename = file_metadata["filename"]
+            if any(stored_file["filename"] == filename for stored_file in deposition.files):
+                raise DuplicateFilenameError(f"File {filename!r} already exists in deposition {deposition_id}")
+            deposition = deposition.with_file(file_metadata)
             data["depositions"][str(deposition_id)] = deposition.to_dict()
             self._save(data)
             return deposition

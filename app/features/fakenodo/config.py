@@ -8,5 +8,14 @@ from flask import Flask
 
 def inject_config(app: Flask) -> None:
     """Configure persistent local storage without requiring Zenodo credentials."""
-    default_path = Path(app.instance_path) / "fakenodo" / "depositions.json"
-    app.config.setdefault("FAKENODO_STORAGE_PATH", os.getenv("FAKENODO_STORAGE_PATH", str(default_path)))
+    default_directory = Path(app.instance_path) / "fakenodo"
+    default_storage_path = default_directory / "depositions.json"
+    default_files_path = default_directory / "files"
+    app.config.setdefault(
+        "FAKENODO_STORAGE_PATH",
+        os.getenv("FAKENODO_STORAGE_PATH", str(default_storage_path)),
+    )
+    app.config.setdefault(
+        "FAKENODO_FILES_PATH",
+        os.getenv("FAKENODO_FILES_PATH", str(default_files_path)),
+    )

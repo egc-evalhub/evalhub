@@ -8,13 +8,20 @@ from app.features.fakenodo.repositories import (
     FakenodoStorageError,
     PublishedDepositionError,
 )
-from app.features.fakenodo.services import FakenodoService, InvalidDepositionPayloadError
+from app.features.fakenodo.services import (
+    FakenodoService,
+    InvalidDepositionPayloadError,
+    InvalidFileUploadError,
+)
 
 API_PATH = "/api/deposit/depositions"
 
 
 def _service() -> FakenodoService:
-    return FakenodoService(current_app.extensions["fakenodo_repository"])
+    return FakenodoService(
+        current_app.extensions["fakenodo_repository"],
+        current_app.config["FAKENODO_FILES_PATH"],
+    )
 
 
 def _with_links(deposition: dict) -> dict:
@@ -58,9 +65,24 @@ def delete_deposition(deposition_id: int):
     return "", 204
 
 
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/files", methods=["POST"])
+def upload_file(deposition_id: int):
+    file_metadata = _service().upload_file(
+        deposition_id,
+        request.files.get("file"),
+        request.form.get("name"),
+    )
+    return jsonify(file_metadata), 201
+
+
 @fakenodo_bp.errorhandler(InvalidDepositionPayloadError)
 def invalid_payload(error):
     return jsonify({"error": "invalid_payload", "message": str(error)}), 400
+
+
+@fakenodo_bp.errorhandler(InvalidFileUploadError)
+def invalid_file_upload(error):
+    return jsonify({"error": "invalid_file_upload", "message": str(error)}), 400
 
 
 @fakenodo_bp.errorhandler(DepositionNotFoundError)
