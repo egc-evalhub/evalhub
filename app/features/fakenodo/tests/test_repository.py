@@ -49,3 +49,20 @@ def test_repository_does_not_delete_published_depositions(tmp_path):
         repository.delete(deposition.id)
 
     assert repository.get(deposition.id).state is DepositionState.PUBLISHED
+
+
+def test_repository_persists_file_metadata(tmp_path):
+    storage_path = tmp_path / "depositions.json"
+    repository = FakenodoRepository(storage_path)
+    deposition = repository.create({"title": "With file"})
+    metadata = {
+        "id": "file-id",
+        "filename": "cases.jsonl",
+        "filesize": 42,
+        "checksum": "md5:abc",
+    }
+
+    repository.add_file(deposition.id, metadata)
+
+    reloaded = FakenodoRepository(storage_path).get(deposition.id)
+    assert reloaded.files == [metadata]
