@@ -26,6 +26,9 @@ class Deposition:
     files: list[dict]
     doi: str | None
     conceptrecid: int | None
+    conceptdoi: str | None
+    version: int
+    previous_version_id: int | None
 
     @classmethod
     def create(cls, deposition_id: int, metadata: dict) -> "Deposition":
@@ -40,6 +43,27 @@ class Deposition:
             files=[],
             doi=None,
             conceptrecid=None,
+            conceptdoi=None,
+            version=1,
+            previous_version_id=None,
+        )
+
+    @classmethod
+    def new_version(cls, deposition_id: int, source: "Deposition") -> "Deposition":
+        now = utc_now()
+        return cls(
+            id=deposition_id,
+            metadata=deepcopy(source.metadata),
+            state=DepositionState.DRAFT,
+            submitted=False,
+            created=now,
+            modified=now,
+            files=deepcopy(source.files),
+            doi=source.doi,
+            conceptrecid=source.conceptrecid,
+            conceptdoi=source.conceptdoi,
+            version=source.version + 1,
+            previous_version_id=source.id,
         )
 
     @classmethod
@@ -54,6 +78,9 @@ class Deposition:
             files=deepcopy(data.get("files", [])),
             doi=data.get("doi"),
             conceptrecid=data.get("conceptrecid"),
+            conceptdoi=data.get("conceptdoi"),
+            version=int(data.get("version", 1)),
+            previous_version_id=data.get("previous_version_id"),
         )
 
     def with_state(self, state: DepositionState) -> "Deposition":
@@ -71,7 +98,14 @@ class Deposition:
             modified=utc_now(),
         )
 
-    def published(self, doi: str, conceptrecid: int) -> "Deposition":
+    def with_metadata(self, metadata: dict) -> "Deposition":
+        return replace(
+            self,
+            metadata=deepcopy(metadata),
+            modified=utc_now(),
+        )
+
+    def published(self, doi: str, conceptrecid: int, conceptdoi: str) -> "Deposition":
         return replace(
             self,
             state=DepositionState.PUBLISHED,
@@ -79,6 +113,7 @@ class Deposition:
             modified=utc_now(),
             doi=doi,
             conceptrecid=conceptrecid,
+            conceptdoi=conceptdoi,
         )
 
     def to_dict(self) -> dict:
@@ -92,4 +127,7 @@ class Deposition:
             "files": deepcopy(self.files),
             "doi": self.doi,
             "conceptrecid": self.conceptrecid,
+            "conceptdoi": self.conceptdoi,
+            "version": self.version,
+            "previous_version_id": self.previous_version_id,
         }

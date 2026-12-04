@@ -6,6 +6,7 @@ from app.features.fakenodo import fakenodo_bp
 from app.features.fakenodo.repositories import (
     DepositionNotFoundError,
     FakenodoStorageError,
+    InvalidVersionStateError,
     PublishedDepositionError,
 )
 from app.features.fakenodo.services import (
@@ -34,7 +35,16 @@ def _with_links(deposition: dict) -> dict:
         "publish": (
             f"{url_for('fakenodo.get_deposition', deposition_id=deposition_id, _external=True)}/actions/publish"
         ),
+        "newversion": (
+            f"{url_for('fakenodo.get_deposition', deposition_id=deposition_id, _external=True)}/actions/newversion"
+        ),
     }
+    if deposition.get("previous_version_id") is not None:
+        result["links"]["previous"] = url_for(
+            "fakenodo.get_deposition",
+            deposition_id=deposition["previous_version_id"],
+            _external=True,
+        )
     return result
 
 
@@ -60,6 +70,14 @@ def get_deposition(deposition_id: int):
     return jsonify(_with_links(_service().get_deposition(deposition_id)))
 
 
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>", methods=["PUT"])
+def update_deposition(deposition_id: int):
+    payload = request.get_json(silent=True)
+    if payload is None:
+        raise InvalidDepositionPayloadError("The request body must contain valid JSON")
+    return jsonify(_with_links(_service().update_deposition(deposition_id, payload)))
+
+
 @fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>", methods=["DELETE"])
 def delete_deposition(deposition_id: int):
     _service().delete_deposition(deposition_id)
@@ -79,6 +97,11 @@ def upload_file(deposition_id: int):
 @fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/actions/publish", methods=["POST"])
 def publish_deposition(deposition_id: int):
     return jsonify(_service().publish_deposition(deposition_id)), 202
+
+
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/actions/newversion", methods=["POST"])
+def create_new_version(deposition_id: int):
+    return jsonify(_with_links(_service().create_new_version(deposition_id))), 201
 
 
 @fakenodo_bp.errorhandler(InvalidDepositionPayloadError)
@@ -104,6 +127,11 @@ def deposition_not_found(error):
 @fakenodo_bp.errorhandler(PublishedDepositionError)
 def published_deposition(error):
     return jsonify({"error": "published_deposition", "message": str(error)}), 409
+
+
+@fakenodo_bp.errorhandler(InvalidVersionStateError)
+def invalid_version_state(error):
+    return jsonify({"error": "invalid_version_state", "message": str(error)}), 409
 
 
 @fakenodo_bp.errorhandler(FakenodoStorageError)

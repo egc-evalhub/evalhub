@@ -4,6 +4,7 @@ from app.features.fakenodo.models import DepositionState
 from app.features.fakenodo.repositories import (
     DepositionNotFoundError,
     FakenodoRepository,
+    InvalidVersionStateError,
     PublishedDepositionError,
 )
 
@@ -80,3 +81,34 @@ def test_repository_persists_publication_identifiers(tmp_path):
     assert reloaded.submitted is True
     assert reloaded.doi == "10.5281/zenodo.1"
     assert reloaded.conceptrecid == 1
+    assert reloaded.conceptdoi == "10.5281/zenodo.1"
+
+
+def test_repository_creates_ordered_versions_with_a_shared_concept(tmp_path):
+    repository = FakenodoRepository(tmp_path / "depositions.json")
+    first = repository.create({"title": "First"})
+    repository.publish(first.id, doi="10.5281/zenodo.1", conceptrecid=1)
+
+    second = repository.create_version(first.id)
+    repository.publish(second.id, doi="10.5281/zenodo.1", conceptrecid=1)
+    third = repository.create_version(second.id)
+
+    assert second.version == 2
+    assert second.previous_version_id == first.id
+    assert third.version == 3
+    assert third.previous_version_id == second.id
+    assert third.conceptrecid == first.id
+    assert third.conceptdoi == "10.5281/zenodo.1"
+
+
+def test_repository_rejects_a_version_from_a_draft_or_old_record(tmp_path):
+    repository = FakenodoRepository(tmp_path / "depositions.json")
+    first = repository.create({"title": "First"})
+
+    with pytest.raises(InvalidVersionStateError):
+        repository.create_version(first.id)
+
+    repository.publish(first.id, doi="10.5281/zenodo.1", conceptrecid=1)
+    repository.create_version(first.id)
+    with pytest.raises(InvalidVersionStateError):
+        repository.create_version(first.id)
