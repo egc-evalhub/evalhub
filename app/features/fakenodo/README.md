@@ -31,4 +31,9 @@ at least one file before it can be published. Its first publication generates
 the DOI `10.5281/zenodo.<id>` and uses the first deposition ID as the stable
 `conceptrecid` for later versions.
 
-Version creation remains outside these tasks.
+Issue #16 adds `POST /<id>/actions/newversion` and draft metadata updates with
+`PUT /<id>`. New versions copy the previous metadata and files, retain their
+`conceptrecid`, and link back through `previous_version_id`. Publishing a
+metadata-only version preserves its DOI; adding or changing files generates a
+DOI from the new deposition ID. Every version exposes the stable concept DOI
+as `conceptdoi`.

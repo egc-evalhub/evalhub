@@ -52,6 +52,15 @@ class FakenodoService:
     def get_deposition(self, deposition_id: int) -> dict:
         return self.repository.get(deposition_id).to_dict()
 
+    def update_deposition(self, deposition_id: int, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise InvalidDepositionPayloadError("The request body must be a JSON object")
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, dict) or not metadata:
+            raise InvalidDepositionPayloadError("metadata must be a non-empty JSON object")
+        with self._mutation_lock:
+            return self.repository.update_metadata(deposition_id, metadata).to_dict()
+
     def delete_deposition(self, deposition_id: int) -> None:
         with self._mutation_lock:
             self.repository.delete(deposition_id)
@@ -113,16 +122,43 @@ class FakenodoService:
                 raise IncompleteDepositionError("The deposition must contain at least one file before publication")
 
             doi = f"{self.DOI_PREFIX}.{deposition.id}"
+            conceptrecid = deposition.conceptrecid or deposition.id
+            if deposition.previous_version_id is not None:
+                previous = self.repository.get(deposition.previous_version_id)
+                conceptrecid = previous.conceptrecid or previous.id
+                if self._file_signature(deposition.files) == self._file_signature(previous.files):
+                    doi = previous.doi or doi
+            conceptdoi = f"{self.DOI_PREFIX}.{conceptrecid}"
             published = self.repository.publish(
                 deposition.id,
                 doi=doi,
-                conceptrecid=deposition.id,
+                conceptrecid=conceptrecid,
+                conceptdoi=conceptdoi,
             )
             return {
                 "id": published.id,
                 "doi": published.doi,
                 "conceptrecid": published.conceptrecid,
             }
+
+    def create_new_version(self, deposition_id: int) -> dict:
+        with self._mutation_lock:
+            new_version = self.repository.create_version(deposition_id)
+            source_directory = self.files_path / str(deposition_id)
+            target_directory = self.files_path / str(new_version.id)
+            try:
+                self.files_path.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(source_directory, target_directory)
+            except OSError as exc:
+                if target_directory.exists():
+                    shutil.rmtree(target_directory, ignore_errors=True)
+                self.repository.delete(new_version.id)
+                raise FakenodoStorageError(f"Could not copy files for the new version: {exc}") from exc
+            return new_version.to_dict()
+
+    @staticmethod
+    def _file_signature(files: list[dict]) -> tuple[tuple[str, str, int], ...]:
+        return tuple(sorted((file["filename"], file["checksum"], file["filesize"]) for file in files))
 
     @staticmethod
     def _available_filename(filename: str, existing_names: set[str], directory: Path) -> str:

@@ -20,6 +20,10 @@ class DuplicateFilenameError(RuntimeError):
     pass
 
 
+class InvalidVersionStateError(RuntimeError):
+    pass
+
+
 class FakenodoStorageError(RuntimeError):
     pass
 
@@ -38,6 +42,29 @@ class FakenodoRepository:
             data = self._load()
             deposition_id = data["next_id"]
             deposition = Deposition.create(deposition_id, metadata)
+            data["next_id"] = deposition_id + 1
+            data["depositions"][str(deposition_id)] = deposition.to_dict()
+            self._save(data)
+            return deposition
+
+    def create_version(self, source_id: int) -> Deposition:
+        with self._lock:
+            data = self._load()
+            source = self._get_from_data(data, source_id)
+            if source.state is not DepositionState.PUBLISHED:
+                raise InvalidVersionStateError(f"Deposition {source_id} must be published before creating a version")
+
+            conceptrecid = source.conceptrecid or source.id
+            versions = [
+                Deposition.from_dict(raw)
+                for raw in data["depositions"].values()
+                if (raw.get("conceptrecid") or raw["id"]) == conceptrecid
+            ]
+            if any(version.version > source.version for version in versions):
+                raise InvalidVersionStateError(f"Deposition {source_id} is not the latest version")
+
+            deposition_id = data["next_id"]
+            deposition = Deposition.new_version(deposition_id, source)
             data["next_id"] = deposition_id + 1
             data["depositions"][str(deposition_id)] = deposition.to_dict()
             self._save(data)
@@ -72,13 +99,30 @@ class FakenodoRepository:
             self._save(data)
             return deposition
 
-    def publish(self, deposition_id: int, doi: str, conceptrecid: int) -> Deposition:
+    def update_metadata(self, deposition_id: int, metadata: dict) -> Deposition:
         with self._lock:
             data = self._load()
             deposition = self._get_from_data(data, deposition_id)
             if deposition.state is DepositionState.PUBLISHED:
                 raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
-            deposition = deposition.published(doi, conceptrecid)
+            deposition = deposition.with_metadata(metadata)
+            data["depositions"][str(deposition_id)] = deposition.to_dict()
+            self._save(data)
+            return deposition
+
+    def publish(
+        self,
+        deposition_id: int,
+        doi: str,
+        conceptrecid: int,
+        conceptdoi: str | None = None,
+    ) -> Deposition:
+        with self._lock:
+            data = self._load()
+            deposition = self._get_from_data(data, deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+            deposition = deposition.published(doi, conceptrecid, conceptdoi or doi)
             data["depositions"][str(deposition_id)] = deposition.to_dict()
             self._save(data)
             return deposition
