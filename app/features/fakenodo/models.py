@@ -24,6 +24,8 @@ class Deposition:
     created: str
     modified: str
     files: list[dict]
+    doi: str | None
+    conceptrecid: int | None
 
     @classmethod
     def create(cls, deposition_id: int, metadata: dict) -> "Deposition":
@@ -36,6 +38,8 @@ class Deposition:
             created=now,
             modified=now,
             files=[],
+            doi=None,
+            conceptrecid=None,
         )
 
     @classmethod
@@ -48,6 +52,8 @@ class Deposition:
             created=data["created"],
             modified=data["modified"],
             files=deepcopy(data.get("files", [])),
+            doi=data.get("doi"),
+            conceptrecid=data.get("conceptrecid"),
         )
 
     def with_state(self, state: DepositionState) -> "Deposition":
@@ -65,6 +71,16 @@ class Deposition:
             modified=utc_now(),
         )
 
+    def published(self, doi: str, conceptrecid: int) -> "Deposition":
+        return replace(
+            self,
+            state=DepositionState.PUBLISHED,
+            submitted=True,
+            modified=utc_now(),
+            doi=doi,
+            conceptrecid=conceptrecid,
+        )
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -74,4 +90,6 @@ class Deposition:
             "created": self.created,
             "modified": self.modified,
             "files": deepcopy(self.files),
+            "doi": self.doi,
+            "conceptrecid": self.conceptrecid,
         }

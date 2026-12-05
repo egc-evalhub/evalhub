@@ -66,3 +66,17 @@ def test_repository_persists_file_metadata(tmp_path):
 
     reloaded = FakenodoRepository(storage_path).get(deposition.id)
     assert reloaded.files == [metadata]
+
+
+def test_repository_persists_publication_identifiers(tmp_path):
+    storage_path = tmp_path / "depositions.json"
+    repository = FakenodoRepository(storage_path)
+    deposition = repository.create({"title": "Published"})
+
+    repository.publish(deposition.id, doi="10.5281/zenodo.1", conceptrecid=1)
+
+    reloaded = FakenodoRepository(storage_path).get(deposition.id)
+    assert reloaded.state is DepositionState.PUBLISHED
+    assert reloaded.submitted is True
+    assert reloaded.doi == "10.5281/zenodo.1"
+    assert reloaded.conceptrecid == 1

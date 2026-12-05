@@ -153,6 +153,77 @@ def test_delete_deposition_removes_its_files(fakenodo_app, fakenodo_client):
     assert not deposition_directory.exists()
 
 
+def test_publish_deposition_generates_identifiers_and_persists_them(fakenodo_client):
+    fakenodo_client.post(API_PATH, json={"metadata": {"title": "Publishable dataset"}})
+    upload = fakenodo_client.post(
+        f"{API_PATH}/1/files",
+        data={"file": (BytesIO(b"features\n\tRoot\n"), "model.uvl")},
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201
+
+    response = fakenodo_client.post(f"{API_PATH}/1/actions/publish")
+
+    assert response.status_code == 202
+    assert response.get_json() == {
+        "id": 1,
+        "doi": "10.5281/zenodo.1",
+        "conceptrecid": 1,
+    }
+    published = fakenodo_client.get(f"{API_PATH}/1").get_json()
+    assert published["state"] == "published"
+    assert published["submitted"] is True
+    assert published["doi"] == "10.5281/zenodo.1"
+    assert published["conceptrecid"] == 1
+
+
+def test_published_deposition_cannot_be_published_again(fakenodo_client):
+    fakenodo_client.post(API_PATH, json={"metadata": {"title": "Publish once"}})
+    fakenodo_client.post(
+        f"{API_PATH}/1/files",
+        data={"file": (BytesIO(b"content"), "dataset.jsonl")},
+        content_type="multipart/form-data",
+    )
+    first = fakenodo_client.post(f"{API_PATH}/1/actions/publish")
+
+    repeated = fakenodo_client.post(f"{API_PATH}/1/actions/publish")
+
+    assert first.status_code == 202
+    assert repeated.status_code == 409
+    assert repeated.get_json()["error"] == "published_deposition"
+    assert fakenodo_client.get(f"{API_PATH}/1").get_json()["doi"] == first.get_json()["doi"]
+
+
+def test_publish_unknown_deposition_returns_404(fakenodo_client):
+    response = fakenodo_client.post(f"{API_PATH}/999/actions/publish")
+
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "not_found"
+
+
+def test_publish_requires_metadata(fakenodo_client):
+    fakenodo_client.post(API_PATH, json={})
+    fakenodo_client.post(
+        f"{API_PATH}/1/files",
+        data={"file": (BytesIO(b"content"), "dataset.jsonl")},
+        content_type="multipart/form-data",
+    )
+
+    response = fakenodo_client.post(f"{API_PATH}/1/actions/publish")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "incomplete_deposition"
+
+
+def test_publish_requires_at_least_one_file(fakenodo_client):
+    fakenodo_client.post(API_PATH, json={"metadata": {"title": "No files"}})
+
+    response = fakenodo_client.post(f"{API_PATH}/1/actions/publish")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "incomplete_deposition"
+
+
 @pytest.mark.parametrize("method", ["get", "delete"])
 def test_unknown_depositions_return_404(fakenodo_client, method):
     response = getattr(fakenodo_client, method)(f"{API_PATH}/999")
