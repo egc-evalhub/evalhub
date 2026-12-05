@@ -19,6 +19,8 @@ from app.features.dataset.services import (
     DataSetService,
     DataSetVersionService,
     DOIMappingService,
+    DraftFileError,
+    DraftFileService,
     DraftVersionError,
     DSDownloadRecordService,
     DSMetaDataService,
@@ -33,6 +35,7 @@ dsmetadata_service = DSMetaDataService()
 doi_mapping_service = DOIMappingService()
 ds_view_record_service = DSViewRecordService()
 version_service = DataSetVersionService()
+draft_file_service = DraftFileService()
 
 
 @dataset_bp.route("/dataset/upload", methods=["GET"])
@@ -157,3 +160,49 @@ def create_version_draft(dataset_id):
         return jsonify({"message": str(exc)}), exc.code
 
     return jsonify({"message": f"Draft version {draft.version_number} created.", "version": draft.to_dict()}), 201
+
+
+def _draft_file_error(exc: DraftFileError):
+    payload = {"message": str(exc)}
+    if exc.errors:
+        payload["errors"] = exc.errors
+    return jsonify(payload), exc.code
+
+
+@dataset_bp.route("/dataset/<int:dataset_id>/versions/<int:version_number>/files", methods=["POST"])
+@login_required
+def add_draft_file(dataset_id, version_number):
+    dataset = dataset_service.get_or_404(dataset_id)
+    try:
+        hubfile = draft_file_service.add_file(
+            dataset, current_user, version_number, request.files.get("file"), request.form.get("split")
+        )
+    except DraftFileError as exc:
+        return _draft_file_error(exc)
+    return jsonify({"message": f"{hubfile.name} added to version {version_number}.", "file": hubfile.to_dict()}), 201
+
+
+@dataset_bp.route(
+    "/dataset/<int:dataset_id>/versions/<int:version_number>/files/<int:file_id>/replace", methods=["POST"]
+)
+@login_required
+def replace_draft_file(dataset_id, version_number, file_id):
+    dataset = dataset_service.get_or_404(dataset_id)
+    try:
+        hubfile = draft_file_service.replace_file(
+            dataset, current_user, version_number, file_id, request.files.get("file")
+        )
+    except DraftFileError as exc:
+        return _draft_file_error(exc)
+    return jsonify({"message": f"{hubfile.name} replaced in version {version_number}.", "file": hubfile.to_dict()})
+
+
+@dataset_bp.route("/dataset/<int:dataset_id>/versions/<int:version_number>/files/<int:file_id>", methods=["DELETE"])
+@login_required
+def remove_draft_file(dataset_id, version_number, file_id):
+    dataset = dataset_service.get_or_404(dataset_id)
+    try:
+        draft_file_service.remove_file(dataset, current_user, version_number, file_id)
+    except DraftFileError as exc:
+        return _draft_file_error(exc)
+    return jsonify({"message": f"File {file_id} removed from version {version_number}."})
