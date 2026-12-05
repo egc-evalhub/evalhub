@@ -40,6 +40,11 @@ draft_file_service = DraftFileService()
 publication_service = VersionPublicationService()
 
 
+def _render_dataset(dataset):
+    previews = dataset_service.get_eval_previews(dataset) if dataset.is_eval() else {}
+    return render_template("dataset/view_dataset.html", dataset=dataset, previews=previews)
+
+
 @dataset_bp.route("/dataset/upload", methods=["GET"])
 @login_required
 def create_dataset():
@@ -127,7 +132,7 @@ def subdomain_index(doi):
 
     # Save the cookie to the user's browser
     user_cookie = ds_view_record_service.create_cookie(dataset=dataset)
-    resp = make_response(render_template("dataset/view_dataset.html", dataset=dataset))
+    resp = make_response(_render_dataset(dataset))
     resp.set_cookie("view_cookie", user_cookie, max_age=60 * 60 * 24 * 365 * 2)
 
     return resp
@@ -143,7 +148,7 @@ def get_unsynchronized_dataset(dataset_id):
     if not dataset:
         abort(404)
 
-    return render_template("dataset/view_dataset.html", dataset=dataset)
+    return _render_dataset(dataset)
 
 
 @dataset_bp.route("/dataset/<int:dataset_id>/versions/draft", methods=["POST"])
