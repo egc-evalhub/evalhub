@@ -71,6 +71,15 @@ class FakenodoService:
             except OSError as exc:
                 raise FakenodoStorageError(f"Could not delete files for deposition {deposition_id}: {exc}") from exc
 
+    def delete_file(self, deposition_id: int, file_id: str) -> None:
+        """Remove a file from a draft, e.g. one a new version copied from the previous version."""
+        with self._mutation_lock:
+            removed = self.repository.remove_file(deposition_id, file_id)
+            try:
+                (self.files_path / str(deposition_id) / removed["filename"]).unlink(missing_ok=True)
+            except OSError as exc:
+                raise FakenodoStorageError(f"Could not delete file {file_id}: {exc}") from exc
+
     def upload_file(
         self,
         deposition_id: int,

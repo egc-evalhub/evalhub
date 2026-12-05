@@ -351,6 +351,50 @@ def test_published_deposition_metadata_cannot_be_updated(fakenodo_client):
     assert response.get_json()["error"] == "published_deposition"
 
 
+def _published_v1(client):
+    client.post(API_PATH, json={"metadata": {"title": "Versioned"}})
+    client.post(
+        f"{API_PATH}/1/files",
+        data={"file": (BytesIO(b"content"), "dataset.jsonl")},
+        content_type="multipart/form-data",
+    )
+    client.post(f"{API_PATH}/1/actions/publish")
+
+
+def test_a_file_copied_into_a_new_version_can_be_deleted(fakenodo_app, fakenodo_client):
+    _published_v1(fakenodo_client)
+    draft = fakenodo_client.post(f"{API_PATH}/1/actions/newversion").get_json()
+    file_id = draft["files"][0]["id"]
+
+    response = fakenodo_client.delete(f"{API_PATH}/{draft['id']}/files/{file_id}")
+
+    assert response.status_code == 204
+    assert fakenodo_client.get(f"{API_PATH}/{draft['id']}").get_json()["files"] == []
+    files_path = Path(fakenodo_app.config["FAKENODO_FILES_PATH"])
+    assert not (files_path / str(draft["id"]) / "dataset.jsonl").exists()
+    assert (files_path / "1" / "dataset.jsonl").exists()
+    assert len(fakenodo_client.get(f"{API_PATH}/1").get_json()["files"]) == 1
+
+
+def test_files_of_a_published_deposition_cannot_be_deleted(fakenodo_client):
+    _published_v1(fakenodo_client)
+    file_id = fakenodo_client.get(f"{API_PATH}/1").get_json()["files"][0]["id"]
+
+    response = fakenodo_client.delete(f"{API_PATH}/1/files/{file_id}")
+
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "published_deposition"
+
+
+def test_deleting_an_unknown_file_returns_404(fakenodo_client):
+    fakenodo_client.post(API_PATH, json={"metadata": {"title": "Draft"}})
+
+    response = fakenodo_client.delete(f"{API_PATH}/1/files/missing")
+
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "not_found"
+
+
 @pytest.mark.parametrize("method", ["get", "delete"])
 def test_unknown_depositions_return_404(fakenodo_client, method):
     response = getattr(fakenodo_client, method)(f"{API_PATH}/999")
