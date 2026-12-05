@@ -70,6 +70,18 @@ El registro separa **acuerdos recogidos en el acta fundacional** de **propuestas
 - **Consecuencias:** los cambios de estado se realizan sobre los mismos elementos del proyecto y se reflejan en todas las vistas aplicables.
 - **Estado:** vigente.
 
+## Acuerdos de modelo de datos
+
+### DEC-007 — Ficheros unidos directamente al dataset
+- **Fecha:** 30/11/2026 (implementada en #7; registrada el 05/12/2026).
+- **Participantes:** Francisco Javier (análisis en #36 e implementación en #7), Iván (revisión).
+- **Contexto:** `Hubfile` exigía un `FeatureModel` (`file.feature_model_id NOT NULL`), así que no se podía guardar un fichero JSONL sin crear un modelo UVL ficticio.
+- **Decisión:** opción 3 del [análisis de modelos y persistencia](../arquitectura/analisis-modelos-persistencia.md): `Hubfile` apunta directamente a su `DataSet` (`data_set_id` obligatorio), `feature_model_id` pasa a ser opcional y los metadatos de evaluación van en las tablas nuevas `eval_meta_data` y `eval_file_meta_data`.
+- **Justificación:** cambio pequeño, mantiene intacto todo lo de UVL (WI #178) y sirve de base al versionado (#19).
+- **Consecuencias:** migración 002; el código que obtenía ficheros a través de `feature_models` pasa a usar `hubfiles`; el `downgrade` de 002 no se puede ejecutar si hay ficheros JSONL.
+- **Issues relacionados:** [#36](https://github.com/egc-evalhub/evalhub/issues/36), [#7](https://github.com/egc-evalhub/evalhub/issues/7).
+- **Estado:** Vigente.
+
 ## Plantilla para nuevas decisiones
 
 ### DEC-XXX — [Título]
