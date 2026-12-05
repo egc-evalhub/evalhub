@@ -375,3 +375,72 @@ def test_full_connection_reports_a_failed_cleanup_delete(test_app, tmp_path, mon
         assert body["success"] is False
         assert any("delete" in message and "500" in message for message in body["messages"])
         assert not os.path.exists(str(tmp_path / "test_file.txt"))
+
+
+# --------------------------------------------------------------------------
+# new versions (#22): newversion / update_metadata / delete_file
+# --------------------------------------------------------------------------
+
+
+def test_new_version_returns_the_id_of_the_latest_draft(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(
+                201, {"id": 11, "links": {"latest_draft": f"{service.ZENODO_API_URL}/12"}}
+            )
+            assert service.new_version(11) == 12
+
+        requests_mock.post.assert_called_once_with(
+            f"{service.ZENODO_API_URL}/11/actions/newversion",
+            params=service.params,
+            headers=service.headers,
+            timeout=service.timeout,
+        )
+
+
+def test_new_version_accepts_the_draft_that_fakenodo_returns(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(201, {"id": 12, "links": {}})
+            assert service.new_version(11) == 12
+
+
+def test_new_version_raises_on_error_status_or_without_a_draft_link(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(400)
+            with pytest.raises(Exception, match="Failed to create a new version"):
+                service.new_version(11)
+            requests_mock.post.return_value = _response(201, {"id": 11, "links": {}})
+            with pytest.raises(Exception, match="has no draft id"):
+                service.new_version(11)
+
+
+def test_update_metadata_puts_the_metadata(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.put.return_value = _response(200, {"id": 12})
+            assert service.update_metadata(12, {"title": "T", "version": "2.0"}) == {"id": 12}
+            requests_mock.put.return_value = _response(400)
+            with pytest.raises(Exception, match="Failed to update the metadata"):
+                service.update_metadata(12, {})
+
+        assert requests_mock.put.call_args_list[0][0][0] == f"{service.ZENODO_API_URL}/12"
+        assert requests_mock.put.call_args_list[0][1]["json"] == {"metadata": {"title": "T", "version": "2.0"}}
+
+
+def test_delete_file_deletes_it_from_the_draft(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.delete.return_value = _response(204)
+            service.delete_file(12, "abc")
+            requests_mock.delete.return_value = _response(404)
+            with pytest.raises(Exception, match="Failed to delete file abc"):
+                service.delete_file(12, "abc")
+
+        assert requests_mock.delete.call_args_list[0][0][0] == f"{service.ZENODO_API_URL}/12/files/abc"

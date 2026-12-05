@@ -331,6 +331,8 @@ def test_upload_dataset_persists_moves_and_publishes_the_files(upload_env):
     assert dataset.ds_meta_data.deposition_id == 4242
     assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
     assert dataset.concept_doi == "10.5281/zenodo.1"
+    assert dataset.latest_published_version().version_number == 1
+    assert dataset.latest_published_version().version_doi == "10.5281/zenodo.4242"
     assert sorted(_FakeZenodo.uploaded) == ["a.uvl", "b.uvl"]
     final_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{dataset.id}"
     assert sorted(os.listdir(final_dir)) == ["a.uvl", "b.uvl"]
@@ -361,6 +363,7 @@ def test_upload_dataset_keeps_the_local_dataset_when_publishing_fails(upload_env
     dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
     assert dataset.ds_meta_data.deposition_id == 4242
     assert dataset.ds_meta_data.dataset_doi is None
+    assert dataset.latest_version().is_draft()
 
 
 def test_upload_dataset_keeps_the_local_dataset_when_the_deposition_cannot_be_created(upload_env):
