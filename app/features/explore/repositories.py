@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import unidecode
 from splent_framework.repositories.BaseRepository import BaseRepository
@@ -34,6 +34,8 @@ def _normalize_tags(tags):
         return []
     if isinstance(tags, str):
         tags = tags.split(",")
+    if not isinstance(tags, list):
+        return []
     return [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip()]
 
 
@@ -120,6 +122,10 @@ class ExploreRepository(BaseRepository):
         category="",
         **kwargs,
     ):
+        # The values come straight from the request body: anything that is not text is ignored
+        query = query if isinstance(query, str) else ""
+        author = author.strip() if isinstance(author, str) else ""
+
         # Normalize and remove unwanted characters
         normalized_query = unidecode.unidecode(query).lower()
         cleaned_query = re.sub(r'[,.":\'()\[\]^;!¡¿?]', "", normalized_query)
@@ -192,8 +198,8 @@ class ExploreRepository(BaseRepository):
         if tags:
             datasets = datasets.filter(or_(*(DSMetaData.tags.ilike(f"%{tag}%") for tag in tags)))
 
-        if author and author.strip():
-            pattern = f"%{author.strip()}%"
+        if author:
+            pattern = f"%{author}%"
             datasets = datasets.filter(
                 or_(Author.name.ilike(pattern), Author.affiliation.ilike(pattern), Author.orcid.ilike(pattern))
             )
@@ -203,7 +209,8 @@ class ExploreRepository(BaseRepository):
             datasets = datasets.filter(self.model.created_at >= start)
 
         end = _parse_date(date_to)
-        if end is not None:
+        # The last representable day has no next day, and as an upper bound it excludes nothing
+        if end is not None and end.date() < date.max:
             # The end date is inclusive: keep everything before the next day starts
             datasets = datasets.filter(self.model.created_at < end + timedelta(days=1))
 

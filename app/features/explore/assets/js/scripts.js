@@ -104,11 +104,11 @@ function apply_url_params() {
         }
     });
 
-    const sorting = params.get('sorting');
+    // An unknown value keeps the default: the search needs one option checked.
+    const sorting = Array.from(document.querySelectorAll('[name="sorting"]'))
+        .find(option => option.value === params.get('sorting'));
     if (sorting) {
-        document.querySelectorAll('[name="sorting"]').forEach(option => {
-            option.checked = option.value === sorting;
-        });
+        sorting.checked = true;
     }
 
     const tags = params.getAll('tags');
