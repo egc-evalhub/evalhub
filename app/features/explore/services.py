@@ -12,3 +12,6 @@ class ExploreService(BaseService):
 
     def available_tags(self):
         return self.repository.available_tags()
+
+    def available_eval_values(self):
+        return self.repository.available_eval_values()
