@@ -124,3 +124,58 @@ def test_downgrade_and_upgrade_again_keep_uvl_data(test_app, migrated_database):
     upgrade(directory=MIGRATIONS_DIR, revision="002")
 
     assert _sql("SELECT COUNT(*) FROM file WHERE data_set_id IS NOT NULL")[0][0] == 3
+
+
+def test_migration_003_turns_existing_datasets_into_version_1(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    _sql("UPDATE ds_meta_data SET dataset_doi = '10.1234/ds1' WHERE id = 1")
+    upgrade(directory=MIGRATIONS_DIR, revision="003")
+
+    versions = _sql(
+        "SELECT data_set_id, version_number, state, ds_meta_data_id, version_doi, published_at IS NOT NULL "
+        "FROM data_set_version ORDER BY data_set_id"
+    )
+    assert [tuple(row) for row in versions] == [
+        (1, 1, "published", 1, "10.1234/ds1", 1),
+        (2, 1, "draft", 2, None, 0),
+    ]
+    files = _sql(
+        "SELECT f.id, v.data_set_id, v.version_number FROM file f "
+        "JOIN data_set_version v ON v.id = f.data_set_version_id ORDER BY f.id"
+    )
+    assert [tuple(row) for row in files] == [(1, 1, 1), (2, 1, 1), (3, 2, 1)]
+    assert _columns("file")["data_set_version_id"]["nullable"] is False
+    assert _sql("SELECT COUNT(*) FROM data_set WHERE concept_doi IS NOT NULL")[0][0] == 0
+
+
+def test_downgrade_003_refuses_to_drop_newer_versions(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    upgrade(directory=MIGRATIONS_DIR, revision="003")
+    _sql(
+        "INSERT INTO data_set_version (data_set_id, version_number, state, ds_meta_data_id, created_at) "
+        "VALUES (1, 2, 'draft', 1, NOW())"
+    )
+
+    with pytest.raises(SystemExit):
+        downgrade(directory=MIGRATIONS_DIR, revision="002")
+
+    assert _current_revision() == "003"
+
+
+def test_downgrade_003_and_upgrade_again_keep_the_data(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    upgrade(directory=MIGRATIONS_DIR, revision="003")
+
+    downgrade(directory=MIGRATIONS_DIR, revision="002")
+
+    assert _current_revision() == "002"
+    assert "data_set_version_id" not in _columns("file")
+    assert "data_set_version" not in inspect(db.engine).get_table_names()
+    assert _sql("SELECT COUNT(*) FROM file")[0][0] == 3
+
+    upgrade(directory=MIGRATIONS_DIR, revision="003")
+
+    assert _sql("SELECT COUNT(*) FROM file WHERE data_set_version_id IS NOT NULL")[0][0] == 3
