@@ -2,6 +2,9 @@
 
 Issue: [#36](https://github.com/egc-evalhub/evalhub/issues/36) (padre: [#6](https://github.com/egc-evalhub/evalhub/issues/6)).
 Relacionadas: [#7](https://github.com/egc-evalhub/evalhub/issues/7), [#8](https://github.com/egc-evalhub/evalhub/issues/8), [#9](https://github.com/egc-evalhub/evalhub/issues/9), [#10](https://github.com/egc-evalhub/evalhub/issues/10).
+Complementa el [análisis de validación, subida y publicación](analisis-validacion-subida-publicacion.md), que cubre el flujo de subida y Fakenodo.
+
+> **Nota:** los apartados 1 a 8 son el análisis previo a #7 y se mantienen como se escribieron. Lo que se implementó finalmente (migración 002) está en el [apartado 9](#9-lo-que-se-implementó-en-7), que es la referencia vigente cuando no coincida con lo anterior.
 
 ## 1. Objetivo
 
@@ -151,7 +154,7 @@ Esto afecta a más sitios de los que parece. Si metiéramos un JSONL sin cambiar
 
 ## 5. Datos que necesitamos para los datasets de evaluación
 
-Esto es una primera propuesta y habría que cerrarla entre todos antes de empezar #7.
+Esto fue una primera propuesta, anterior a #7. Los campos finales son distintos (no hay `domain`, `source`, `input_field` ni `target_field`, y los tipos de tarea cambiaron): ver el apartado 9.
 
 En `DataSet` haría falta un campo `dataset_type` (`uvl` o `eval`), con `uvl` por defecto para que los datos que ya existen sigan igual.
 
@@ -190,7 +193,7 @@ El resto del apartado describe qué habría que cambiar si seguimos la opción 3
 
 **`DataSet`**
 - Nuevo campo `dataset_type` para distinguir si el dataset es UVL o de evaluación. Los datasets que ya existen se quedan como UVL.
-- Nueva relación directa con sus ficheros (`files`), sin pasar por `FeatureModel`.
+- Nueva relación directa con sus ficheros, sin pasar por `FeatureModel`. Se llama `hubfiles` porque `files()` ya existe como método.
 - Nueva relación con los metadatos de evaluación (`EvalMetaData`).
 - Los métodos `files()`, `get_files_count()`, `get_file_total_size()` y `to_dict()` pasan a usar esa relación directa, así funcionan igual para los dos tipos. En `to_dict()` solo se añaden campos nuevos, no se quita ninguno, para no romper la API ni las plantillas.
 
@@ -231,7 +234,7 @@ Lo delicado es que ya hay ficheros guardados, y todos tendrán que tener un valo
 6. Cambiar el tipo de `size` a `BigInteger`.
 7. Crear las tablas nuevas `eval_meta_data` y `eval_file_meta_data`.
 
-La migración también tiene que poder deshacerse (`downgrade`). El problema es que, si ya se han subido ficheros JSONL, estos no tienen `FeatureModel`, así que `feature_model_id` no puede volver a ser obligatorio. En ese caso habría que borrar esos ficheros antes o impedir que se deshaga la migración. Hay que decidir cuál de las dos y dejarlo documentado.
+La migración también tiene que poder deshacerse (`downgrade`). El problema es que, si ya se han subido ficheros JSONL, estos no tienen `FeatureModel`, así que `feature_model_id` no puede volver a ser obligatorio. En ese caso habría que borrar esos ficheros antes o impedir que se deshaga la migración. Se eligió lo segundo: el `downgrade` de `002.py` se detiene con un error si encuentra ficheros sin `FeatureModel`, y hay que hacer copia y borrar esos datasets a mano antes de deshacerla.
 
 Alembic puede generar la migración automáticamente con `flask db migrate`, pero no sabe hacer el paso 3 y en MariaDB suele generar mal los cambios de tipo y de campos obligatorios. Por eso hay que revisarla a mano. Antes de integrarla conviene probar a aplicarla, deshacerla y volver a aplicarla con los datos de prueba (seeders) cargados.
 
@@ -253,4 +256,57 @@ Alembic puede generar la migración automáticamente con `flask db migrate`, per
 
 A nivel de dataset el modelo ya es bastante genérico, pero a nivel de fichero está muy atado a UVL por la dependencia de `Hubfile` con `FeatureModel` y por el uso de `uvl_filename` en varios servicios. La propuesta es separar `Hubfile` de `FeatureModel` y añadir dos tablas para los metadatos de evaluación, sin tocar lo de UVL.
 
-Pendiente: cerrar en equipo los campos del apartado 5 y la opción elegida (y apuntarlo en el registro de decisiones). Después, empezar con #7.
+La opción 3 se implementó en #7 y quedó registrada como DEC-007 en el [registro de decisiones](../decisiones/registro-decisiones.md). Los campos finales están en el apartado 9.
+
+## 9. Lo que se implementó en #7
+
+La opción 3 se implementó en #7 con la migración `migrations/versions/002.py`. Este apartado recoge el resultado final y dónde difiere de lo propuesto arriba.
+
+### 9.1 Modelos
+
+**`DataSet`**
+- `dataset_type`: `uvl` (por defecto) o `eval` (`DataSetType`).
+- `hubfiles`: relación directa con sus ficheros. No se llama `files` porque `files()` ya es un método.
+- `eval_meta_data`: relación 1:1 con `EvalMetaData`.
+
+**`Hubfile`**
+- `data_set_id` obligatorio, con índice y clave foránea.
+- `feature_model_id` opcional: los ficheros UVL lo tienen y los JSONL no.
+- `file_type`: `uvl` (por defecto) o `jsonl` (`FileType`).
+- `size` pasa a `BigInteger`.
+
+**`EvalMetaData`** (tabla `eval_meta_data`, 1:1 con `DataSet`):
+
+| Campo | Obligatorio | Contenido |
+|---|---|---|
+| `task_type` | Sí | `classification`, `question_answering`, `generation`, `summarization`, `translation`, `multiple_choice` u `other` |
+| `languages` | Sí | Códigos de idioma separados por comas |
+| `evaluation_metrics` | No | Métricas separadas por comas |
+| `categories` | No | Categorías de los casos, separadas por comas |
+| `license` | No | Licencia |
+| `source_url` | No | URL de origen del dataset |
+
+**`EvalFileMetaData`** (tabla `eval_file_meta_data`, 1:1 con `Hubfile`): `split` (`train`, `validation`, `test` u `other`; `test` por defecto), `record_count`, `detected_fields` (lista guardada como JSON) y `validated_at`. Coincide con lo propuesto en el apartado 5.
+
+Los enumerados se guardan como texto (`native_enum=False`) y se validan en la aplicación, como se sugería en el apartado 7, para poder añadir valores sin `ALTER TABLE`.
+
+### 9.2 Diferencias con la propuesta del apartado 5
+
+- **Sin `input_field` ni `target_field`:** el acta fundacional fija el esquema de cada caso (`id`, `input`, `expected_output`, y opcionalmente `category`, `difficulty` y `choices`), así que no hace falta indicar qué clave es la entrada y cuál la respuesta.
+- **`domain` se sustituye por `categories`**, que es lo que pide el acta y lo que se usa para validar el campo `category` de cada caso.
+- **`source` pasa a ser `source_url`.**
+- **Tipos de tarea:** desaparece "test", que se confundía con el split `test`, y se añade `multiple_choice`.
+
+### 9.3 Diferencias con el acta fundacional
+
+El acta define `task`, `language`, `metric` y `categories` con valores cerrados. La implementación es algo más flexible:
+
+- `languages` y `evaluation_metrics` admiten varios valores en lugar de uno.
+- Los valores de `task_type` no son exactamente los del acta: `generation` en lugar de `code-generation`, y se añaden `multiple_choice` y `other`.
+- `license` se guarda en `EvalMetaData`, mientras que el acta la cuenta entre los metadatos comunes.
+
+### 9.4 Migración
+
+`002.py` sigue el orden del apartado 6.4: rellena `data_set_id` desde el `FeatureModel` de cada fichero y se detiene con un error si alguno se queda sin dataset. El `downgrade` se niega a ejecutarse si hay ficheros JSONL (sin `FeatureModel`).
+
+Después, el versionado añadió `003.py` (#19: tabla `data_set_version`, `data_set.concept_doi` y `file.data_set_version_id`) y `004.py`, que no cambian lo descrito aquí. Por eso `DataSet.files()` devuelve solo los ficheros de la versión actual, mientras que `hubfiles` contiene los de todas las versiones.
