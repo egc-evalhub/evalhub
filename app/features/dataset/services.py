@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from app.features.auth.services import AuthenticationService
+from app.features.dataset.eval_stats import compute_eval_stats
 from app.features.dataset.models import (
     Author,
     DataSet,
@@ -213,6 +214,13 @@ class DataSetService(BaseService):
         """First cases of every JSONL file the dataset page shows, by file id."""
         hubfile_service = HubfileService()
         return {file.id: hubfile_service.preview_jsonl(file) for file in dataset.files() if file.is_jsonl()}
+
+    def get_eval_stats(self, dataset: DataSet) -> dict:
+        """Case statistics of the JSONL files of the current version."""
+        hubfile_service = HubfileService()
+        return compute_eval_stats(
+            [(file.name, hubfile_service.get_path_by_hubfile(file)) for file in dataset.files() if file.is_jsonl()]
+        )
 
     def update_dsmetadata(self, id, **kwargs):
         return self.dsmetadata_repository.update(id, **kwargs)

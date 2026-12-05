@@ -185,6 +185,14 @@ class DataSet(db.Model):
 
         return DataSetService().get_uvlhub_doi(self)
 
+    def get_eval_stats(self):
+        """Case statistics of an eval dataset; ``None`` for the other types."""
+        if not self.is_eval():
+            return None
+        from app.features.dataset.services import DataSetService
+
+        return DataSetService().get_eval_stats(self)
+
     def to_dict(self):
         return {
             "title": self.ds_meta_data.title,
@@ -206,6 +214,7 @@ class DataSet(db.Model):
             "total_size_in_bytes": self.get_file_total_size(),
             "total_size_in_human_format": self.get_file_total_size_for_human(),
             "eval_meta_data": self.eval_meta_data.to_dict() if self.eval_meta_data else None,
+            "eval_stats": self.get_eval_stats(),
             "concept_doi": self.concept_doi,
             "versions": [version.to_dict() for version in self.versions],
         }
