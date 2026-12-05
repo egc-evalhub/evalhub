@@ -91,6 +91,13 @@ class Deposition:
             modified=utc_now(),
         )
 
+    def without_file(self, file_id: str) -> "Deposition":
+        return replace(
+            self,
+            files=[deepcopy(stored_file) for stored_file in self.files if stored_file["id"] != file_id],
+            modified=utc_now(),
+        )
+
     def with_file(self, file_metadata: dict) -> "Deposition":
         return replace(
             self,

@@ -141,6 +141,19 @@ class FakenodoRepository:
             self._save(data)
             return deposition
 
+    def remove_file(self, deposition_id: int, file_id: str) -> dict:
+        with self._lock:
+            data = self._load()
+            deposition = self._get_from_data(data, deposition_id)
+            if deposition.state is DepositionState.PUBLISHED:
+                raise PublishedDepositionError(f"Deposition {deposition_id} is already published")
+            removed = next((stored for stored in deposition.files if stored["id"] == file_id), None)
+            if removed is None:
+                raise DepositionNotFoundError(f"File {file_id} was not found in deposition {deposition_id}")
+            data["depositions"][str(deposition_id)] = deposition.without_file(file_id).to_dict()
+            self._save(data)
+            return removed
+
     def _get_from_data(self, data: dict, deposition_id: int) -> Deposition:
         raw = data["depositions"].get(str(deposition_id))
         if raw is None:

@@ -94,6 +94,12 @@ def upload_file(deposition_id: int):
     return jsonify(file_metadata), 201
 
 
+@fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/files/<file_id>", methods=["DELETE"])
+def delete_file(deposition_id: int, file_id: str):
+    _service().delete_file(deposition_id, file_id)
+    return "", 204
+
+
 @fakenodo_bp.route(f"{API_PATH}/<int:deposition_id>/actions/publish", methods=["POST"])
 def publish_deposition(deposition_id: int):
     return jsonify(_service().publish_deposition(deposition_id)), 202

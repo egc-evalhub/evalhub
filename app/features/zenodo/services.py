@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from flask import Response, jsonify
 from splent_framework.services.BaseService import BaseService
 
-from app.features.dataset.models import DataSet
+from app.features.dataset.models import DataSet, DSMetaData
 from app.features.zenodo.repositories import ZenodoRepository
 
 logger = logging.getLogger(__name__)
@@ -147,26 +147,7 @@ class ZenodoService(BaseService):
 
     def create_new_deposition(self, dataset: DataSet) -> dict:
         logger.info("Dataset sending to the configured deposition service...")
-        publication_type = dataset.ds_meta_data.publication_type.value
-        metadata = {
-            "title": dataset.ds_meta_data.title,
-            "upload_type": "dataset" if publication_type == "none" else "publication",
-            **({"publication_type": publication_type} if publication_type != "none" else {}),
-            "description": dataset.ds_meta_data.description,
-            "creators": [
-                {
-                    "name": author.name,
-                    **({"affiliation": author.affiliation} if author.affiliation else {}),
-                    **({"orcid": author.orcid} if author.orcid else {}),
-                }
-                for author in dataset.ds_meta_data.authors
-            ],
-            "keywords": (
-                ["evalhub"] if not dataset.ds_meta_data.tags else dataset.ds_meta_data.tags.split(", ") + ["evalhub"]
-            ),
-            "access_right": "open",
-            "license": "CC-BY-4.0",
-        }
+        metadata = self.deposition_metadata(dataset.ds_meta_data)
         response = requests.post(
             self.ZENODO_API_URL,
             params=self.params,
@@ -180,6 +161,27 @@ class ZenodoService(BaseService):
                 f"Error details: {self._error_details(response)}"
             )
         return response.json()
+
+    @staticmethod
+    def deposition_metadata(ds_meta_data: DSMetaData) -> dict:
+        publication_type = ds_meta_data.publication_type.value
+        return {
+            "title": ds_meta_data.title,
+            "upload_type": "dataset" if publication_type == "none" else "publication",
+            **({"publication_type": publication_type} if publication_type != "none" else {}),
+            "description": ds_meta_data.description,
+            "creators": [
+                {
+                    "name": author.name,
+                    **({"affiliation": author.affiliation} if author.affiliation else {}),
+                    **({"orcid": author.orcid} if author.orcid else {}),
+                }
+                for author in ds_meta_data.authors
+            ],
+            "keywords": (["evalhub"] if not ds_meta_data.tags else ds_meta_data.tags.split(", ") + ["evalhub"]),
+            "access_right": "open",
+            "license": "CC-BY-4.0",
+        }
 
     def upload_file(
         self,
@@ -239,3 +241,50 @@ class ZenodoService(BaseService):
 
     def get_doi(self, deposition_id: int) -> str | None:
         return self.get_deposition(deposition_id).get("doi")
+
+    def new_version(self, deposition_id: int) -> int:
+        response = requests.post(
+            f"{self.ZENODO_API_URL}/{deposition_id}/actions/newversion",
+            params=self.params,
+            headers=self.headers,
+            timeout=self.timeout,
+        )
+        if response.status_code != 201:
+            raise Exception(
+                f"Failed to create a new version of deposition {deposition_id} (HTTP {response.status_code}). "
+                f"Error details: {self._error_details(response)}"
+            )
+        body = response.json()
+        latest_draft = body.get("links", {}).get("latest_draft")
+        if latest_draft:
+            return int(latest_draft.rstrip("/").rsplit("/", 1)[-1])
+        if body.get("id") is not None and body["id"] != deposition_id:
+            return int(body["id"])
+        raise Exception(f"The new version of deposition {deposition_id} has no draft id")
+
+    def update_metadata(self, deposition_id: int, metadata: dict) -> dict:
+        response = requests.put(
+            f"{self.ZENODO_API_URL}/{deposition_id}",
+            params=self.params,
+            json={"metadata": metadata},
+            headers=self.headers,
+            timeout=self.timeout,
+        )
+        if response.status_code != 200:
+            raise Exception(
+                f"Failed to update the metadata of deposition {deposition_id} (HTTP {response.status_code}). "
+                f"Error details: {self._error_details(response)}"
+            )
+        return response.json()
+
+    def delete_file(self, deposition_id: int, file_id: str) -> None:
+        response = requests.delete(
+            f"{self.ZENODO_API_URL}/{deposition_id}/files/{file_id}",
+            params=self.params,
+            timeout=self.timeout,
+        )
+        if response.status_code != 204:
+            raise Exception(
+                f"Failed to delete file {file_id} of deposition {deposition_id} (HTTP {response.status_code}). "
+                f"Error details: {self._error_details(response)}"
+            )

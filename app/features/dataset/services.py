@@ -6,7 +6,7 @@ import re
 import shutil
 import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from flask import request
@@ -342,6 +342,9 @@ class DataSetService(BaseService):
             self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=deposition_doi)
             if concept_doi:
                 self.update(dataset.id, concept_doi=concept_doi)
+            version_service = DataSetVersionService()
+            version_service.mark_published(version_service.repository.get_by_number(dataset.id, 1), deposition_doi)
+
         except Exception as exc:
             logger.exception("Exception while publishing deposition %s: %s", deposition_id, exc)
             return {
@@ -451,6 +454,16 @@ class DataSetVersionService(BaseService):
             session.rollback()
             raise DraftVersionError("Another draft was created at the same time. Reload and try again.") from exc
         return draft
+
+    def mark_published(self, version: DataSetVersion, doi: str, concept_doi: Optional[str] = None) -> None:
+        """Mark ``version`` as published with ``doi``. It becomes the latest version of its dataset."""
+        version.state = DataSetVersionState.PUBLISHED
+        version.version_doi = doi
+        version.published_at = datetime.now(timezone.utc)
+        version.ds_meta_data.dataset_doi = doi
+        if concept_doi and not version.data_set.concept_doi:
+            version.data_set.concept_doi = concept_doi
+        self.repository.session.commit()
 
     @staticmethod
     def _copy_metadata(source: DSMetaData) -> DSMetaData:
@@ -653,6 +666,127 @@ class DraftFileService(BaseService):
         metadata.set_detected_fields({field for record in records for field in record})
         metadata.validated_at = datetime.now(timezone.utc)
         hubfile.eval_meta_data = metadata
+
+
+class VersionPublicationError(DraftFileError):
+    """A draft cannot be published. ``errors`` lists every validation error."""
+
+
+class VersionPublicationService(BaseService):
+    """Publish draft vN (N >= 2) as a new version of the Zenodo or Fakenodo deposition of vN-1 (#22).
+
+    Nothing changes locally until the remote version is published. The id of the remote draft is
+    saved as soon as it exists, so a publication that fails halfway is resumed by publishing again:
+    it reuses that remote draft instead of creating another one.
+    """
+
+    def __init__(self, remote=None):
+        super().__init__(DataSetVersionRepository())
+        self.hubfile_repository = HubfileRepository()
+        self.version_service = DataSetVersionService()
+        self._remote = remote
+
+    def publish(self, dataset: DataSet, user, version_number: int) -> DataSetVersion:
+        draft, previous = self._publishable_draft(dataset, user, version_number)
+        try:
+            doi, concept_doi = self._publish_remote(draft, previous)
+        except Exception as exc:
+            logger.exception("Publishing version %s of dataset %s failed: %s", version_number, dataset.id, exc)
+            raise VersionPublicationError(
+                f"Version {version_number} could not be published in Zenodo: {exc}. "
+                "It is still a draft, so you can try again.",
+                502,
+            ) from exc
+        self.version_service.mark_published(draft, doi, concept_doi)
+        return draft
+
+    # ------------------------------------------------------------------ helpers
+
+    def _remote_service(self):
+        if self._remote is not None:
+            return self._remote
+        # Imported here, as in upload_dataset, to avoid a circular import at module load.
+        from app.features.zenodo.services import ZenodoService
+
+        return ZenodoService()
+
+    def _publishable_draft(self, dataset: DataSet, user, version_number: int):
+        """Check the state transition draft -> published and validate the draft."""
+        if dataset.user_id != user.id:
+            raise VersionPublicationError("Only the owner of the dataset can publish a new version.", 403)
+        draft = self.repository.get_by_number(dataset.id, version_number)
+        if draft is None:
+            raise VersionPublicationError(f"The dataset has no version {version_number}.", 404)
+        if version_number == 1:
+            raise VersionPublicationError("Version 1 is published when the dataset is uploaded.")
+        if draft.is_published():
+            raise VersionPublicationError(f"Version {version_number} is already published.")
+        previous = self.repository.get_by_number(dataset.id, version_number - 1)
+        if previous is None or not previous.is_published():
+            raise VersionPublicationError(f"Version {version_number - 1} must be published first.")
+        if not previous.ds_meta_data.deposition_id:
+            raise VersionPublicationError(
+                f"Version {version_number - 1} is not in Zenodo, so a new version of it cannot be published there."
+            )
+
+        errors = self._validate(draft, previous)
+        if errors:
+            raise VersionPublicationError(errors[0], 400, errors)
+        return draft, previous
+
+    def _validate(self, draft: DataSetVersion, previous: DataSetVersion) -> list[str]:
+        errors = []
+        if not (draft.ds_meta_data.title or "").strip():
+            errors.append("The version needs a title.")
+        if not (draft.ds_meta_data.description or "").strip():
+            errors.append("The version needs a description.")
+        files = self.hubfile_repository.get_by_version(draft.id)
+        if not files:
+            errors.append(f"Version {draft.version_number} has no files.")
+        for hubfile in files:
+            if not os.path.exists(hubfile.get_path()):
+                errors.append(f"{hubfile.name}: the file is missing on the server.")
+        previous_files = self.hubfile_repository.get_by_version(previous.id)
+        if files and {(f.name, f.checksum) for f in files} == {(f.name, f.checksum) for f in previous_files}:
+            errors.append(
+                f"Version {draft.version_number} has the same files as version {previous.version_number}. "
+                "Add, replace or remove a file before publishing."
+            )
+        return errors
+
+    def _publish_remote(self, draft: DataSetVersion, previous: DataSetVersion) -> tuple[str, Optional[str]]:
+        """Create (or resume) the remote draft, sync its metadata and files and publish it."""
+        remote = self._remote_service()
+        meta = draft.ds_meta_data
+        if meta.deposition_id is None:
+            meta.deposition_id = remote.new_version(previous.ds_meta_data.deposition_id)
+            self.repository.session.commit()
+        deposition_id = meta.deposition_id
+
+        deposition = remote.get_deposition(deposition_id)
+        if not deposition.get("submitted"):
+            remote.update_metadata(deposition_id, self._metadata(remote, draft))
+            # A new version starts with the files of the previous one: send exactly the files of the draft.
+            for remote_file in deposition.get("files", []):
+                remote.delete_file(deposition_id, remote_file["id"])
+            for hubfile in self.hubfile_repository.get_by_version(draft.id):
+                remote.upload_file(deposition_id, hubfile.get_path(), filename=hubfile.name)
+            remote.publish_deposition(deposition_id)
+            # Fakenodo answers the publication without the concept DOI: read both DOIs from the deposition.
+            deposition = remote.get_deposition(deposition_id)
+
+        doi = deposition.get("doi")
+        if not doi:
+            raise Exception(f"deposition {deposition_id} was published without a DOI")
+        return doi, deposition.get("conceptdoi")
+
+    @staticmethod
+    def _metadata(remote, draft: DataSetVersion) -> dict:
+        return {
+            **remote.deposition_metadata(draft.ds_meta_data),
+            "version": f"{draft.version_number}.0",
+            "publication_date": date.today().isoformat(),
+        }
 
 
 class AuthorService(BaseService):

@@ -25,6 +25,7 @@ from app.features.dataset.services import (
     DSDownloadRecordService,
     DSMetaDataService,
     DSViewRecordService,
+    VersionPublicationService,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ doi_mapping_service = DOIMappingService()
 ds_view_record_service = DSViewRecordService()
 version_service = DataSetVersionService()
 draft_file_service = DraftFileService()
+publication_service = VersionPublicationService()
 
 
 @dataset_bp.route("/dataset/upload", methods=["GET"])
@@ -206,3 +208,16 @@ def remove_draft_file(dataset_id, version_number, file_id):
     except DraftFileError as exc:
         return _draft_file_error(exc)
     return jsonify({"message": f"File {file_id} removed from version {version_number}."})
+
+
+@dataset_bp.route("/dataset/<int:dataset_id>/versions/<int:version_number>/publish", methods=["POST"])
+@login_required
+def publish_version(dataset_id, version_number):
+    dataset = dataset_service.get_or_404(dataset_id)
+    try:
+        version = publication_service.publish(dataset, current_user, version_number)
+    except DraftFileError as exc:
+        return _draft_file_error(exc)
+    return jsonify(
+        {"message": f"Version {version_number} published with DOI {version.version_doi}.", "version": version.to_dict()}
+    )
