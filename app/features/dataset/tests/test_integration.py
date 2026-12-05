@@ -318,14 +318,14 @@ class _FakeZenodo:
     def create_new_deposition(self, dataset):
         return {"id": 4242, "conceptrecid": 1}
 
-    def upload_file(self, dataset, deposition_id, feature_model):
-        self.uploaded.append(feature_model.fm_meta_data.uvl_filename)
+    def upload_file(self, deposition_id, file_path, filename=None, content_type=None):
+        self.uploaded.append(filename)
 
     def publish_deposition(self, deposition_id):
-        return {}
+        return {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
 
-    def get_doi(self, deposition_id):
-        return "10.5281/zenodo.4242"
+    def get_deposition(self, deposition_id):
+        return {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
 
 
 def test_a_dataset_can_be_uploaded_end_to_end_over_http(test_client, monkeypatch, tmp_path):
@@ -361,11 +361,15 @@ def test_a_dataset_can_be_uploaded_end_to_end_over_http(test_client, monkeypatch
     )
 
     assert response.status_code == 200
-    assert response.get_json()["message"] == "Everything works!"
+    assert response.get_json() == {
+        "status": "ok",
+        "message": "Dataset saved locally and published successfully.",
+    }
     with test_client.application.app_context():
         (dataset,) = DataSetRepository().model.query.filter_by(user_id=user_id).all()
         assert dataset.ds_meta_data.title == "Uploaded over HTTP"
         assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
+        assert dataset.concept_doi == "10.5281/zenodo.1"
         assert dataset.feature_models[0].fm_meta_data.uvl_version == "1.5"
         assert [file.name for file in dataset.files()] == ["model.uvl"]
     assert _FakeZenodo.uploaded == ["model.uvl"]

@@ -37,3 +37,18 @@ Issue #16 adds `POST /<id>/actions/newversion` and draft metadata updates with
 metadata-only version preserves its DOI; adding or changing files generates a
 DOI from the new deposition ID. Every version exposes the stable concept DOI
 as `conceptdoi`.
+
+Issue #17 connects EvalHub to either implementation through configuration. No
+account or access token is required for Fakenodo. A local Docker development
+environment can select it with:
+
+```dotenv
+ZENODO_API_URL=http://localhost:5000/api/deposit/depositions
+ZENODO_RECORDS_URL=http://localhost/api/deposit/depositions
+ZENODO_CONNECT_TIMEOUT=3.05
+ZENODO_READ_TIMEOUT=30
+```
+
+`ZENODO_API_URL` is used only for API requests and `ZENODO_RECORDS_URL` builds
+the public link shown by EvalHub. `ZENODO_ACCESS_TOKEN` remains optional: when
+it is empty or absent, EvalHub does not send an `access_token` parameter.
