@@ -222,6 +222,9 @@ class DataSetService(BaseService):
             [(file.name, hubfile_service.get_path_by_hubfile(file)) for file in dataset.files() if file.is_jsonl()]
         )
 
+    def count_synchronized_eval_datasets(self) -> int:
+        return self.repository.count_synchronized_datasets(DataSetType.EVAL)
+
     def update_dsmetadata(self, id, **kwargs):
         return self.dsmetadata_repository.update(id, **kwargs)
 

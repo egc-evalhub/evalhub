@@ -5,7 +5,7 @@ from splent_framework.services.BaseService import BaseService
 
 from app.features.auth.models import User
 from app.features.dataset.models import DataSet
-from app.features.hubfile.models import Hubfile
+from app.features.hubfile.models import FileType, Hubfile
 from app.features.hubfile.repositories import (
     HubfileDownloadRecordRepository,
     HubfileRepository,
@@ -42,12 +42,11 @@ class HubfileService(BaseService):
             directory = os.path.join(directory, f"v{stored_version}")
         return directory
 
-    def total_hubfile_views(self) -> int:
-        return self.hubfile_view_record_repository.total_hubfile_views()
+    def total_hubfile_views(self, file_type: FileType | None = None) -> int:
+        return self.hubfile_view_record_repository.total_hubfile_views(file_type)
 
-    def total_hubfile_downloads(self) -> int:
-        hubfile_download_record_repository = HubfileDownloadRecordRepository()
-        return hubfile_download_record_repository.total_hubfile_downloads()
+    def total_hubfile_downloads(self, file_type: FileType | None = None) -> int:
+        return self.hubfile_download_record_repository.total_hubfile_downloads(file_type)
 
     def directory_for(self, hubfile: Hubfile) -> str:
         """Absolute filesystem directory holding the hubfile, for send_from_directory."""
