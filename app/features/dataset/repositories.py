@@ -10,6 +10,7 @@ from app.features.dataset.models import (
     Author,
     DataSet,
     DataSetType,
+    DataSetVersion,
     DOIMapping,
     DSDownloadRecord,
     DSMetaData,
@@ -129,6 +130,14 @@ class DataSetRepository(BaseRepository):
             .limit(5)
             .all()
         )
+
+
+class DataSetVersionRepository(BaseRepository):
+    def __init__(self):
+        super().__init__(DataSetVersion)
+
+    def get_by_number(self, dataset_id: int, version_number: int) -> Optional[DataSetVersion]:
+        return self.model.query.filter_by(data_set_id=dataset_id, version_number=version_number).first()
 
 
 class DOIMappingRepository(BaseRepository):
