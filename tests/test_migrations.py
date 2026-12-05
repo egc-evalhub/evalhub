@@ -179,3 +179,40 @@ def test_downgrade_003_and_upgrade_again_keep_the_data(test_app, migrated_databa
     upgrade(directory=MIGRATIONS_DIR, revision="003")
 
     assert _sql("SELECT COUNT(*) FROM file WHERE data_set_version_id IS NOT NULL")[0][0] == 3
+
+
+def test_migration_004_keeps_existing_files_in_the_dataset_folder(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+
+    upgrade(directory=MIGRATIONS_DIR, revision="004")
+
+    assert _columns("file")["stored_version"]["nullable"] is True
+    assert _sql("SELECT COUNT(*) FROM file WHERE stored_version IS NULL")[0][0] == 3
+
+
+def test_downgrade_004_refuses_to_lose_draft_folders(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    upgrade(directory=MIGRATIONS_DIR, revision="004")
+    _sql("UPDATE file SET stored_version = 2 WHERE id = 1")
+
+    with pytest.raises(SystemExit):
+        downgrade(directory=MIGRATIONS_DIR, revision="003")
+
+    assert _current_revision() == "004"
+
+
+def test_downgrade_004_and_upgrade_again(test_app, migrated_database):
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    upgrade(directory=MIGRATIONS_DIR, revision="004")
+
+    downgrade(directory=MIGRATIONS_DIR, revision="003")
+
+    assert _current_revision() == "003"
+    assert "stored_version" not in _columns("file")
+
+    upgrade(directory=MIGRATIONS_DIR, revision="004")
+
+    assert _current_revision() == "004"
