@@ -17,7 +17,9 @@ from app.features.dataset import dataset_bp
 from app.features.dataset.forms import DataSetForm
 from app.features.dataset.services import (
     DataSetService,
+    DataSetVersionService,
     DOIMappingService,
+    DraftVersionError,
     DSDownloadRecordService,
     DSMetaDataService,
     DSViewRecordService,
@@ -30,6 +32,7 @@ dataset_service = DataSetService()
 dsmetadata_service = DSMetaDataService()
 doi_mapping_service = DOIMappingService()
 ds_view_record_service = DSViewRecordService()
+version_service = DataSetVersionService()
 
 
 @dataset_bp.route("/dataset/upload", methods=["GET"])
@@ -136,3 +139,21 @@ def get_unsynchronized_dataset(dataset_id):
         abort(404)
 
     return render_template("dataset/view_dataset.html", dataset=dataset)
+
+
+@dataset_bp.route("/dataset/<int:dataset_id>/versions/draft", methods=["POST"])
+@login_required
+def create_version_draft(dataset_id):
+    dataset = dataset_service.get_or_404(dataset_id)
+    data = request.get_json(silent=True) or request.form
+    try:
+        base_version = int(data.get("base_version"))
+    except (TypeError, ValueError):
+        return jsonify({"message": "base_version must be the number of the version you start from."}), 400
+
+    try:
+        draft = version_service.create_draft(dataset, current_user, base_version, data.get("changelog"))
+    except DraftVersionError as exc:
+        return jsonify({"message": str(exc)}), exc.code
+
+    return jsonify({"message": f"Draft version {draft.version_number} created.", "version": draft.to_dict()}), 201
