@@ -264,6 +264,9 @@ class _FakeDataSetForm:
     def get_authors(self):
         return []
 
+    def is_eval(self):
+        return False
+
 
 class _FakeZenodo:
     """Stands in for ZenodoService; the class attributes script each scenario."""

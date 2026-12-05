@@ -48,6 +48,15 @@
 
                         <div class="row" style="padding-left: 2rem">
 
+                            <div class="col-lg-6 col-12">
+                                <div class="mb-3">
+                                    {{ form.dataset_type.label(class="form-label") }}
+                                    {{ form.dataset_type(class="form-control") }}
+                                </div>
+                            </div>
+
+                            <div class="w-100"></div>
+
                             <div class="col-lg-6 col-xs-12 col-md-12">
                                 <div class="mb-3">
                                     {{ form.title.label(class="form-label") }} *
@@ -97,6 +106,8 @@
                             </div>
 
                         </div>
+
+                        {% include "dataset/_eval_fields.html" %}
 
                         <h1 class="h3 mb-3 mt-4">
                           Authors
@@ -214,7 +225,7 @@
 
         <div class="col-xl-6 col-lg-12 col-md-12 col-sm-12">
 
-            <h1 class="h3 mb-3 mt-2">UVL models</h1>
+            <h1 class="h3 mb-3 mt-2" id="files_heading">UVL models</h1>
 
             <div id="uploaded_models_form" style="padding-left: 2rem">
 
@@ -232,7 +243,7 @@
                         url: "/dataset/file/upload",
                         paramName: 'file',
                         maxFilesize: 10,
-                        acceptedFiles: '.uvl',
+                        acceptedFiles: '.uvl,.jsonl',
                         init: function () {
 
                             let fileList = document.getElementById('file-list');
@@ -241,8 +252,8 @@
 
                             this.on('addedfile', function (file) {
 
-                                let ext = file.name.split('.').pop();
-                                if (ext !== 'uvl') {
+                                let ext = file.name.split('.').pop().toLowerCase();
+                                if (ext !== expected_file_extension()) {
                                     this.removeFile(file);
 
                                     let alert = document.createElement('p');
@@ -258,6 +269,8 @@
                                 let dropzone = this;
 
                                 show_upload_dataset();
+
+                                lock_dataset_type(true);
 
                                 console.log("File uploaded: ", response);
                                 // actions when UVL model is uploaded
@@ -315,6 +328,7 @@
                                 removeButton.addEventListener('click', function () {
                                     fileList.removeChild(listItem);
                                     this.removeFile(file);
+                                    lock_dataset_type(fileList.children.length > 0);
 
                                     // Ajax request
                                     let xhr = new XMLHttpRequest();
@@ -339,6 +353,14 @@
                                     APPEND BUTTONS
                                     ##########################################
                                 */
+                                if (response.filename.toLowerCase().endsWith('.jsonl')) {
+                                    removeButton.innerHTML = 'Delete file';
+                                    listItem.appendChild(removeButton);
+                                    listItem.appendChild(createEvalFileFields(response.filename, formUniqueId));
+                                    fileList.appendChild(listItem);
+                                    return;
+                                }
+
                                 listItem.appendChild(formButton);
                                 listItem.appendChild(removeButton);
 
@@ -436,7 +458,8 @@
                             this.on('error', function (file, response) {
                                 console.error("Error uploading file: ", response);
                                 let alert = document.createElement('p');
-                                alert.textContent = 'UVL not valid: ' + file.name;
+                                alert.textContent = describe_file_error(file, response);
+                                alert.style.whiteSpace = 'pre-line';
                                 alerts.appendChild(alert);
                                 alerts.style.display = 'block';
                             });
@@ -465,7 +488,7 @@
                 <label class="form-check">
                     <input id="agreeCheckbox" class="form-check-input" type="checkbox" value="">
                     <span class="form-check-label" style="font-size: 15px">
-                                I agree to have my feature models automatically uploaded to Zenodo and made available to the public according to the <a
+                                I agree to have my dataset files automatically uploaded to Zenodo and made available to the public according to the <a
                             href="https://en.wikipedia.org/wiki/Open_science" target="_blank">Open Science</a> manifesto
                             </span>
                 </label>

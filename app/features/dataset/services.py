@@ -18,11 +18,13 @@ from app.features.auth.services import AuthenticationService
 from app.features.dataset.models import (
     Author,
     DataSet,
+    DataSetType,
     DataSetVersion,
     DataSetVersionState,
     DSMetaData,
     DSMetrics,
     DSViewRecord,
+    EvalMetaData,
 )
 from app.features.dataset.repositories import (
     AuthorRepository,
@@ -76,7 +78,7 @@ class DataSetService(BaseService):
         self.dsviewrecord_repostory = DSViewRecordRepository()
         self.hubfileviewrecord_repository = HubfileViewRecordRepository()
 
-    def move_feature_models(self, dataset: DataSet):
+    def move_files(self, dataset: DataSet):
         """Move every persisted dataset file from staging into local storage."""
         current_user = AuthenticationService().get_authenticated_user()
         source_dir = current_user.temp_folder()
@@ -117,6 +119,8 @@ class DataSetService(BaseService):
         return self.dsviewrecord_repostory.total_dataset_views()
 
     def create_from_form(self, form, current_user) -> DataSet:
+        # Checked before anything is saved, so a bad file leaves no half-created dataset behind.
+        eval_files = self._read_eval_files(form, current_user) if form.is_eval() else []
         main_author = {
             "name": f"{current_user.profile.surname}, {current_user.profile.name}",
             "affiliation": current_user.profile.affiliation,
@@ -129,7 +133,14 @@ class DataSetService(BaseService):
                 author = self.author_repository.create(commit=False, ds_meta_data_id=dsmetadata.id, **author_data)
                 dsmetadata.authors.append(author)
 
-            dataset = self.create(commit=False, user_id=current_user.id, ds_meta_data_id=dsmetadata.id)
+            dataset = self.create(
+                commit=False,
+                user_id=current_user.id,
+                ds_meta_data_id=dsmetadata.id,
+                dataset_type=DataSetType.EVAL if form.is_eval() else DataSetType.UVL,
+            )
+            if form.is_eval():
+                self._add_eval_content(dataset, form, current_user, eval_files)
 
             for feature_model in form.feature_models:
                 uvl_filename = feature_model.uvl_filename.data
@@ -162,6 +173,41 @@ class DataSetService(BaseService):
             self.repository.session.rollback()
             raise exc
         return dataset
+
+    @staticmethod
+    def _read_eval_files(form, current_user) -> list[tuple[str, DataSplit, bytes]]:
+        """Read the temporary JSONL files of the form and validate them together.
+
+        Each upload request was validated on its own, so ids repeated across files are only found here.
+        """
+        files, errors = [], []
+        seen_ids: dict[str, tuple[str, int]] = {}
+        for filename, split in form.get_eval_files():
+            path = os.path.join(current_user.temp_folder(), filename)
+            if not os.path.isfile(path):
+                raise ValueError(f"{filename}: the file was not uploaded")
+            with open(path, "rb") as file:
+                content = file.read()
+            errors.extend(validate_jsonl(content, filename, seen_ids))
+            files.append((filename, split, content))
+        if errors:
+            raise ValueError(errors[0])
+        return files
+
+    def _add_eval_content(self, dataset: DataSet, form, current_user, files):
+        """Add the evaluation metadata and the JSONL files, linked directly to the dataset."""
+        dataset.eval_meta_data = EvalMetaData(**form.get_eval_metadata())
+        for filename, split, content in files:
+            checksum, size = calculate_checksum_and_size(os.path.join(current_user.temp_folder(), filename))
+            hubfile = self.hubfilerepository.create(
+                commit=False,
+                name=filename,
+                checksum=checksum,
+                size=size,
+                data_set_id=dataset.id,
+                file_type=FileType.JSONL,
+            )
+            DraftFileService._fill_eval_metadata(hubfile, content, split)
 
     def update_dsmetadata(self, id, **kwargs):
         return self.dsmetadata_repository.update(id, **kwargs)
@@ -295,7 +341,7 @@ class DataSetService(BaseService):
         try:
             dataset = self.create_from_form(form=form, current_user=current_user)
             logger.info("Created dataset: %s", dataset)
-            self.move_feature_models(dataset)
+            self.move_files(dataset)
         except Exception as exc:
             logger.exception("Exception while creating dataset locally: %s", exc)
             return {"status": "error", "code": 400, "message": str(exc)}

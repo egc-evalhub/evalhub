@@ -132,6 +132,71 @@ var currentId = 0;
             upload_error.style.display = 'block';
         }
 
+        // ------------------------------------------------ EvalHub datasets
+
+        function is_eval_upload() {
+            const type = document.getElementById('dataset_type');
+            return !!type && type.value === 'eval';
+        }
+
+        function expected_file_extension() {
+            return is_eval_upload() ? 'jsonl' : 'uvl';
+        }
+
+        // The type cannot change while there are uploaded files of the current one.
+        function lock_dataset_type(locked) {
+            document.getElementById('dataset_type').disabled = locked;
+        }
+
+        function show_dataset_type_fields() {
+            const isEval = is_eval_upload();
+            document.getElementById('eval_fields').style.display = isEval ? 'block' : 'none';
+            document.getElementById('files_heading').textContent = isEval ? 'Evaluation files (JSONL)' : 'UVL models';
+        }
+
+        function createEvalFileFields(filename, idx) {
+            const container = document.createElement('div');
+            container.className = 'eval_file_form row mt-2';
+
+            const name = document.createElement('input');
+            name.type = 'hidden';
+            name.name = `jsonl_files-${idx}-jsonl_filename`;
+            name.value = filename;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'col-lg-6 col-12 mb-3';
+            const label = document.createElement('label');
+            label.className = 'form-label';
+            label.textContent = 'Split';
+            const split = document.createElement('select');
+            split.name = `jsonl_files-${idx}-split`;
+            split.className = 'form-control';
+            split.appendChild(document.getElementById('eval_split_options').content.cloneNode(true));
+
+            wrapper.appendChild(label);
+            wrapper.appendChild(split);
+            container.appendChild(name);
+            container.appendChild(wrapper);
+            return container;
+        }
+
+        function describe_file_error(file, response) {
+            if (!is_eval_upload()) return 'UVL not valid: ' + file.name;
+            const errors = (response && response.errors) || [];
+            return ['JSONL not valid: ' + file.name].concat(errors.slice(0, 5)).join('\n');
+        }
+
+        // The server answers with a text, or with the form errors as {field: [messages]}.
+        function describe_upload_error(message) {
+            if (typeof message === 'string') return message;
+            const texts = [];
+            (function collect(value, field) {
+                if (typeof value === 'string') texts.push(`${field}: ${value}`);
+                else if (value) Object.entries(value).forEach(([key, item]) => collect(item, isNaN(key) ? key : field));
+            })(message, '');
+            return texts.join('; ');
+        }
+
         window.onload = function () {
 
             // Everything below wires the upload form, which only exists on
@@ -139,6 +204,9 @@ var currentId = 0;
             if (!document.getElementById('upload_button')) return;
 
             test_zenodo_connection();
+
+            document.getElementById('dataset_type').addEventListener('change', show_dataset_type_fields);
+            show_dataset_type_fields();
 
             document.getElementById('upload_button').addEventListener('click', function () {
 
@@ -221,7 +289,7 @@ var currentId = 0;
                                         console.error('Error: ' + data.message);
                                         hide_loading();
 
-                                        write_upload_error(data.message);
+                                        write_upload_error(describe_upload_error(data.message));
 
                                     });
                                 }
