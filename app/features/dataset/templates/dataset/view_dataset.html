@@ -175,6 +175,7 @@
 
         {% if dataset.is_eval() %}
             {% include "dataset/_eval_metadata.html" %}
+            {% include "dataset/_eval_stats.html" %}
             {% include "dataset/_eval_preview.html" %}
         {% endif %}
 

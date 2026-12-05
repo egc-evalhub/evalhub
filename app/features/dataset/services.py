@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from app.features.auth.services import AuthenticationService
+from app.features.dataset.eval_stats import compute_eval_stats
 from app.features.dataset.models import (
     Author,
     DataSet,
@@ -213,6 +214,16 @@ class DataSetService(BaseService):
         """First cases of every JSONL file the dataset page shows, by file id."""
         hubfile_service = HubfileService()
         return {file.id: hubfile_service.preview_jsonl(file) for file in dataset.files() if file.is_jsonl()}
+
+    def get_eval_stats(self, dataset: DataSet) -> dict:
+        """Case statistics of the JSONL files of the current version."""
+        hubfile_service = HubfileService()
+        return compute_eval_stats(
+            [(file.name, hubfile_service.get_path_by_hubfile(file)) for file in dataset.files() if file.is_jsonl()]
+        )
+
+    def count_synchronized_eval_datasets(self) -> int:
+        return self.repository.count_synchronized_datasets(DataSetType.EVAL)
 
     def update_dsmetadata(self, id, **kwargs):
         return self.dsmetadata_repository.update(id, **kwargs)
@@ -418,6 +429,9 @@ class DataSetService(BaseService):
     def build_download_archive(self, dataset: DataSet) -> tuple[str, str]:
         """Zip the dataset's uploaded files and return ``(zip_path, filename)``.
 
+        A dataset on its first version zips its upload folder (draft folders left out). Once a
+        later major version is published, the archive holds exactly the files of that version.
+
         ``zip_path`` lives under a fresh tempdir; the caller is responsible for
         sending it (usually via ``send_from_directory``) — Linux keeps the
         inode alive until the response stream drains, so the tempdir can be
@@ -432,7 +446,11 @@ class DataSetService(BaseService):
         zip_name = f"dataset_{dataset.id}.zip"
         zip_path = os.path.join(tmp_dir, zip_name)
 
+        current = dataset.current_version()
         with ZipFile(zip_path, "w") as zipf:
+            if current is not None and current.is_published() and current.version_number > 1:
+                self._zip_files(zipf, dataset.files(), zip_name[:-4])
+                return tmp_dir, zip_name
             for subdir, dirs, files in os.walk(source_dir):
                 if subdir == source_dir:
                     dirs[:] = [name for name in dirs if not VERSION_FOLDER.fullmatch(name)]
@@ -442,6 +460,16 @@ class DataSetService(BaseService):
                     zipf.write(full_path, arcname=os.path.join(zip_name[:-4], relative_path))
 
         return tmp_dir, zip_name
+
+    @staticmethod
+    def _zip_files(zipf, files: list[Hubfile], folder: str) -> None:
+        hubfile_service = HubfileService()
+        for file in files:
+            path = hubfile_service.get_path_by_hubfile(file)
+            if not os.path.isfile(path):
+                logger.warning("File %s is missing on disk and was left out of the archive", file.id)
+                continue
+            zipf.write(path, arcname=os.path.join(folder, file.name))
 
     def get_uvlhub_doi(self, dataset: DataSet) -> str:
         domain = os.getenv("DOMAIN", "localhost")

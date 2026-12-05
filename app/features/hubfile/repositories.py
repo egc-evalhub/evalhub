@@ -4,7 +4,13 @@ from sqlalchemy import func
 from app import db
 from app.features.auth.models import User
 from app.features.dataset.models import DataSet
-from app.features.hubfile.models import EvalFileMetaData, Hubfile, HubfileDownloadRecord, HubfileViewRecord
+from app.features.hubfile.models import (
+    EvalFileMetaData,
+    FileType,
+    Hubfile,
+    HubfileDownloadRecord,
+    HubfileViewRecord,
+)
 
 
 class HubfileRepository(BaseRepository):
@@ -47,8 +53,11 @@ class HubfileViewRecordRepository(BaseRepository):
     def __init__(self):
         super().__init__(HubfileViewRecord)
 
-    def total_hubfile_views(self) -> int:
-        return self.model.query.with_entities(func.count(self.model.id)).scalar() or 0
+    def total_hubfile_views(self, file_type: FileType | None = None) -> int:
+        query = self.model.query.with_entities(func.count(self.model.id))
+        if file_type is not None:
+            query = query.join(Hubfile, Hubfile.id == self.model.file_id).filter(Hubfile.file_type == file_type)
+        return query.scalar() or 0
 
     def find_by_user_file_cookie(self, user_id, file_id: int, cookie: str):
         return self.model.query.filter_by(user_id=user_id, file_id=file_id, view_cookie=cookie).first()
@@ -58,8 +67,11 @@ class HubfileDownloadRecordRepository(BaseRepository):
     def __init__(self):
         super().__init__(HubfileDownloadRecord)
 
-    def total_hubfile_downloads(self) -> int:
-        return self.model.query.with_entities(func.count(self.model.id)).scalar() or 0
+    def total_hubfile_downloads(self, file_type: FileType | None = None) -> int:
+        query = self.model.query.with_entities(func.count(self.model.id))
+        if file_type is not None:
+            query = query.join(Hubfile, Hubfile.id == self.model.file_id).filter(Hubfile.file_type == file_type)
+        return query.scalar() or 0
 
     def find_by_user_file_cookie(self, user_id, file_id: int, cookie: str):
         return self.model.query.filter_by(user_id=user_id, file_id=file_id, download_cookie=cookie).first()

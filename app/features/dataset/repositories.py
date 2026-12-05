@@ -104,8 +104,11 @@ class DataSetRepository(BaseRepository):
             .first()
         )
 
-    def count_synchronized_datasets(self):
-        return self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.isnot(None)).count()
+    def count_synchronized_datasets(self, dataset_type: Optional[DataSetType] = None):
+        query = self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.isnot(None))
+        if dataset_type is not None:
+            query = query.filter(DataSet.dataset_type == dataset_type)
+        return query.count()
 
     def count_unsynchronized_datasets(self):
         return self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.is_(None)).count()

@@ -42,7 +42,8 @@ publication_service = VersionPublicationService()
 
 def _render_dataset(dataset):
     previews = dataset_service.get_eval_previews(dataset) if dataset.is_eval() else {}
-    return render_template("dataset/view_dataset.html", dataset=dataset, previews=previews)
+    stats = dataset.get_eval_stats()
+    return render_template("dataset/view_dataset.html", dataset=dataset, previews=previews, stats=stats)
 
 
 @dataset_bp.route("/dataset/upload", methods=["GET"])
