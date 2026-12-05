@@ -1,8 +1,12 @@
 import hashlib
+import json
 import logging
 import os
+import re
 import shutil
+import tempfile
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from flask import request
@@ -31,14 +35,24 @@ from app.features.dataset.repositories import (
 )
 from app.features.dataset.validators import validate_jsonl
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
-from app.features.hubfile.models import EvalFileMetaData, FileType, Hubfile
+from app.features.hubfile.models import (
+    DataSplit,
+    EvalFileMetaData,
+    FileType,
+    Hubfile,
+    HubfileDownloadRecord,
+    HubfileViewRecord,
+)
 from app.features.hubfile.repositories import (
     HubfileDownloadRecordRepository,
     HubfileRepository,
     HubfileViewRecordRepository,
 )
+from app.features.hubfile.services import HubfileService
 
 logger = logging.getLogger(__name__)
+
+VERSION_FOLDER = re.compile(r"v\d+")
 
 
 def calculate_checksum_and_size(file_path):
@@ -336,7 +350,9 @@ class DataSetService(BaseService):
         zip_path = os.path.join(tmp_dir, zip_name)
 
         with ZipFile(zip_path, "w") as zipf:
-            for subdir, _dirs, files in os.walk(source_dir):
+            for subdir, dirs, files in os.walk(source_dir):
+                if subdir == source_dir:
+                    dirs[:] = [name for name in dirs if not VERSION_FOLDER.fullmatch(name)]
                 for filename in files:
                     full_path = os.path.join(subdir, filename)
                     relative_path = os.path.relpath(full_path, source_dir)
@@ -437,6 +453,7 @@ class DataSetVersionService(BaseService):
             file_type=source.file_type,
             data_set_id=source.data_set_id,
             data_set_version_id=draft.id,
+            stored_version=source.stored_version,
         )
         if source.eval_meta_data is not None:
             copy.eval_meta_data = EvalFileMetaData(
@@ -446,6 +463,167 @@ class DataSetVersionService(BaseService):
                 validated_at=source.eval_meta_data.validated_at,
             )
         return copy
+
+
+class DraftFileError(DraftVersionError):
+    """A file of a draft cannot be added, replaced or removed. ``errors`` lists every validation error."""
+
+    def __init__(self, message: str, code: int = 409, errors: Optional[list[str]] = None):
+        super().__init__(message, code)
+        self.errors = errors or []
+
+
+class DraftFileService(BaseService):
+    """Add, replace and remove the files of a draft vN (N >= 2) without touching published versions.
+
+    New content always goes to ``dataset_Y/vN/``. Files the draft copied from a published
+    version keep pointing to that version's folder, so they are never overwritten or deleted.
+    """
+
+    EXTENSIONS = {".uvl": FileType.UVL, ".jsonl": FileType.JSONL}
+
+    def __init__(self):
+        super().__init__(HubfileRepository())
+        self.version_repository = DataSetVersionRepository()
+        self.hubfile_service = HubfileService()
+
+    def add_file(self, dataset: DataSet, user, version_number: int, upload, split: Optional[str] = None) -> Hubfile:
+        draft = self._editable_draft(dataset, user, version_number)
+        name, file_type = self._name_and_type(upload)
+        if any(file.name == name for file in self.repository.get_by_version(draft.id)):
+            raise DraftFileError(f"Version {version_number} already has a file named {name}. Replace it instead.")
+
+        content = upload.read()
+        self._validate(content, name, file_type, draft)
+        hubfile = Hubfile(
+            name=name,
+            checksum="",
+            size=0,
+            file_type=file_type,
+            data_set_id=dataset.id,
+            data_set_version_id=draft.id,
+        )
+        return self._store(dataset, draft, hubfile, content, self._split(split))
+
+    def replace_file(self, dataset: DataSet, user, version_number: int, file_id: int, upload) -> Hubfile:
+        """New content for a draft file. The file keeps its name, so it must keep its type."""
+        draft = self._editable_draft(dataset, user, version_number)
+        hubfile = self._draft_file(draft, file_id)
+        _name, file_type = self._name_and_type(upload)
+        if file_type != hubfile.file_type:
+            raise DraftFileError(f"{hubfile.name} can only be replaced by a .{hubfile.file_type.value} file.", 400)
+
+        content = upload.read()
+        self._validate(content, hubfile.name, file_type, draft, ignore=hubfile)
+        split = hubfile.eval_meta_data.split if hubfile.eval_meta_data else DataSplit.TEST
+        return self._store(dataset, draft, hubfile, content, split)
+
+    def remove_file(self, dataset: DataSet, user, version_number: int, file_id: int) -> None:
+        draft = self._editable_draft(dataset, user, version_number)
+        hubfile = self._draft_file(draft, file_id)
+        # Only a file stored in the draft's own folder is deleted from disk; a copied one belongs to vN-1.
+        path = (
+            self.hubfile_service.get_path_by_hubfile(hubfile)
+            if hubfile.stored_version == draft.version_number
+            else None
+        )
+
+        session = self.repository.session
+        HubfileViewRecord.query.filter_by(file_id=hubfile.id).delete()
+        HubfileDownloadRecord.query.filter_by(file_id=hubfile.id).delete()
+        session.delete(hubfile)
+        session.commit()
+        if path and os.path.exists(path):
+            os.remove(path)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _editable_draft(self, dataset: DataSet, user, version_number: int) -> DataSetVersion:
+        if dataset.user_id != user.id:
+            raise DraftFileError("Only the owner of the dataset can change its files.", 403)
+        version = self.version_repository.get_by_number(dataset.id, version_number)
+        if version is None:
+            raise DraftFileError(f"The dataset has no version {version_number}.", 404)
+        if version.is_published():
+            raise DraftFileError(
+                f"Version {version_number} is published and its files cannot change. Create a new draft instead."
+            )
+        if version.version_number == 1:
+            raise DraftFileError("The files of version 1 are chosen in the upload form.")
+        return version
+
+    def _draft_file(self, draft: DataSetVersion, file_id: int) -> Hubfile:
+        hubfile = self.repository.get_by_id(file_id)
+        if hubfile is None or hubfile.data_set_version_id != draft.id:
+            raise DraftFileError(f"Version {draft.version_number} has no file {file_id}.", 404)
+        return hubfile
+
+    def _name_and_type(self, upload) -> tuple[str, FileType]:
+        name = secure_filename(upload.filename or "") if upload else ""
+        file_type = self.EXTENSIONS.get(os.path.splitext(name)[1].lower())
+        if not name or file_type is None:
+            raise DraftFileError("Send one .uvl or .jsonl file in the 'file' field.", 400)
+        return name, file_type
+
+    @staticmethod
+    def _split(value: Optional[str]) -> DataSplit:
+        try:
+            return DataSplit(value) if value else DataSplit.TEST
+        except ValueError:
+            options = ", ".join(split.value for split in DataSplit)
+            raise DraftFileError(f"split must be one of: {options}.", 400) from None
+
+    def _validate(self, content: bytes, name: str, file_type: FileType, draft, ignore: Optional[Hubfile] = None):
+        if not content:
+            raise DraftFileError(f"{name}: file is empty", 400)
+        if file_type != FileType.JSONL:
+            return
+        # Record ids must be unique across every JSONL file of the version, as in the upload form.
+        seen_ids: dict[str, tuple[str, int]] = {}
+        for other in self.repository.get_by_version(draft.id):
+            if other is ignore or not other.is_jsonl():
+                continue
+            path = self.hubfile_service.get_path_by_hubfile(other)
+            if os.path.exists(path):
+                with open(path, "rb") as file:
+                    validate_jsonl(file.read(), other.name, seen_ids)
+        errors = validate_jsonl(content, name, seen_ids)
+        if errors:
+            raise DraftFileError(errors[0], 400, errors)
+
+    def _store(self, dataset: DataSet, draft, hubfile: Hubfile, content: bytes, split: DataSplit) -> Hubfile:
+        """Write ``content`` to dataset_Y/vN/<name> and save the row, or leave both as they were."""
+        directory = HubfileService.storage_dir(dataset.user_id, dataset.id, draft.version_number)
+        os.makedirs(directory, exist_ok=True)
+        descriptor, temp_path = tempfile.mkstemp(dir=directory, prefix=".upload-")
+        session = self.repository.session
+        try:
+            with os.fdopen(descriptor, "wb") as file:
+                file.write(content)
+            hubfile.checksum, hubfile.size = calculate_checksum_and_size(temp_path)
+            hubfile.stored_version = draft.version_number
+            if hubfile.is_jsonl():
+                self._fill_eval_metadata(hubfile, content, split)
+            session.add(hubfile)
+            session.commit()
+            # Same folder, so the rename is atomic. It also overwrites the old content of a draft file.
+            os.replace(temp_path, os.path.join(directory, hubfile.name))
+        except Exception:
+            session.rollback()
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise
+        return hubfile
+
+    @staticmethod
+    def _fill_eval_metadata(hubfile: Hubfile, content: bytes, split: DataSplit) -> None:
+        records = [json.loads(line) for line in content.decode("utf-8-sig").splitlines() if line.strip()]
+        metadata = hubfile.eval_meta_data or EvalFileMetaData()
+        metadata.split = split
+        metadata.record_count = len(records)
+        metadata.set_detected_fields({field for record in records for field in record})
+        metadata.validated_at = datetime.now(timezone.utc)
+        hubfile.eval_meta_data = metadata
 
 
 class AuthorService(BaseService):

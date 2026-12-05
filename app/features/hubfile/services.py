@@ -25,16 +25,18 @@ class HubfileService(BaseService):
         return self.repository.get_dataset_by_hubfile(hubfile)
 
     def get_path_by_hubfile(self, hubfile: Hubfile) -> str:
-
         hubfile_user = self.get_owner_user_by_hubfile(hubfile)
         hubfile_dataset = self.get_dataset_by_hubfile(hubfile)
+        return os.path.join(self.storage_dir(hubfile_user.id, hubfile_dataset.id, hubfile.stored_version), hubfile.name)
+
+    @staticmethod
+    def storage_dir(user_id: int, dataset_id: int, stored_version: int | None = None) -> str:
+        """Folder of a dataset's files: ``dataset_Y`` for v1 files, ``dataset_Y/vN`` for files added in draft vN."""
         working_dir = os.getenv("WORKING_DIR", "")
-
-        path = os.path.join(
-            working_dir, "uploads", f"user_{hubfile_user.id}", f"dataset_{hubfile_dataset.id}", hubfile.name
-        )
-
-        return path
+        directory = os.path.join(working_dir, "uploads", f"user_{user_id}", f"dataset_{dataset_id}")
+        if stored_version is not None:
+            directory = os.path.join(directory, f"v{stored_version}")
+        return directory
 
     def total_hubfile_views(self) -> int:
         return self.hubfile_view_record_repository.total_hubfile_views()

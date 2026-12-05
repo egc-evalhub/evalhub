@@ -44,6 +44,7 @@ class Hubfile(db.Model):
         nullable=False,
         server_default=FileType.UVL.value,
     )
+    stored_version = db.Column(db.Integer, nullable=True)
 
     eval_meta_data = db.relationship("EvalFileMetaData", backref="file", uselist=False, cascade="all, delete-orphan")
 
