@@ -8,6 +8,7 @@ from app import db
 from app.features.auth.models import User
 from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
 from app.features.explore.services import ExploreService
+from app.features.explore.tests.eval_corpus import seed_eval_corpus
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
 pytestmark = pytest.mark.service
@@ -132,3 +133,18 @@ def test_available_tags_lists_the_published_tags(test_app, clean_database):
     with test_app.app_context():
         _seed_corpus()
         assert ExploreService().available_tags() == ["automotive", "finance", "home", "iot"]
+
+
+def test_filter_forwards_eval_filters_to_the_repository(test_app, clean_database):
+    with test_app.app_context():
+        _seed_corpus()
+        seed_eval_corpus()
+        service = ExploreService()
+        assert _titles(service.filter(dataset_type="eval")) == ["French Summaries", "Arithmetic Bench"]
+        assert _titles(service.filter(language="es", task="question_answering")) == ["Arithmetic Bench"]
+
+
+def test_available_eval_values_lists_the_published_values(test_app, clean_database):
+    with test_app.app_context():
+        seed_eval_corpus()
+        assert ExploreService().available_eval_values()["languages"] == ["en", "ent", "es", "fr"]

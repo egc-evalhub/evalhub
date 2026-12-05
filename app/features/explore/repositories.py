@@ -3,9 +3,18 @@ from datetime import datetime, timedelta
 
 import unidecode
 from splent_framework.repositories.BaseRepository import BaseRepository
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
-from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
+from app.features.dataset.models import (
+    Author,
+    DataSet,
+    DataSetType,
+    DSMetaData,
+    EvalMetaData,
+    EvalTaskType,
+    PublicationType,
+    split_csv,
+)
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
 
@@ -28,6 +37,36 @@ def _normalize_tags(tags):
     return [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip()]
 
 
+def _clean_value(value):
+    """Return a lowercased filter value, or None when it is empty, ``any`` or not a single value."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    if value in ("", "any") or "," in value:
+        return None
+    return value
+
+
+def _parse_enum(enum_class, value):
+    """Return the member of ``enum_class`` with the given value, or None when there is none."""
+    value = _clean_value(value)
+    return next((member for member in enum_class if member.value == value), None)
+
+
+def _csv_contains(column, value):
+    """SQL condition: one element of a comma-separated column equals ``value``, ignoring case and padding."""
+    return func.lower(column).regexp_match(f"(^|,)[[:space:]]*{re.escape(value)}[[:space:]]*(,|$)")
+
+
+def _unique_values(raw_values):
+    """Return the sorted values of several comma-separated strings, without case-insensitive duplicates."""
+    unique = {}
+    for raw in raw_values:
+        for value in split_csv(raw):
+            unique.setdefault(value.lower(), value)
+    return sorted(unique.values(), key=str.lower)
+
+
 class ExploreRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
@@ -46,6 +85,25 @@ class ExploreRepository(BaseRepository):
                 unique.setdefault(tag.lower(), tag)
         return sorted(unique.values(), key=str.lower)
 
+    def available_eval_values(self):
+        """Return the languages, metrics and categories of published evaluation datasets, for the selectors."""
+        rows = (
+            EvalMetaData.query.with_entities(
+                EvalMetaData.languages, EvalMetaData.evaluation_metrics, EvalMetaData.categories
+            )
+            .join(EvalMetaData.data_set)
+            .join(DataSet.ds_meta_data)
+            .filter(DataSet.dataset_type == DataSetType.EVAL)
+            .filter(DSMetaData.dataset_doi.isnot(None))
+            .order_by(DataSet.id)
+            .all()
+        )
+        return {
+            "languages": _unique_values(row.languages for row in rows),
+            "metrics": _unique_values(row.evaluation_metrics for row in rows),
+            "categories": _unique_values(row.categories for row in rows),
+        }
+
     def filter(
         self,
         query="",
@@ -55,6 +113,11 @@ class ExploreRepository(BaseRepository):
         author="",
         date_from="",
         date_to="",
+        dataset_type="any",
+        task="",
+        language="",
+        metric="",
+        category="",
         **kwargs,
     ):
         # Normalize and remove unwanted characters
@@ -74,15 +137,46 @@ class ExploreRepository(BaseRepository):
             filters.append(FMMetaData.publication_doi.ilike(f"%{word}%"))
             filters.append(FMMetaData.tags.ilike(f"%{word}%"))
             filters.append(DSMetaData.tags.ilike(f"%{word}%"))
+            filters.append(EvalMetaData.languages.ilike(f"%{word}%"))
+            filters.append(EvalMetaData.evaluation_metrics.ilike(f"%{word}%"))
+            filters.append(EvalMetaData.categories.ilike(f"%{word}%"))
 
+        # Outer joins: UVL datasets have no evaluation metadata and evaluation datasets have no
+        # feature models. The joins multiply rows, hence the distinct.
         datasets = (
             self.model.query.join(DataSet.ds_meta_data)
-            .join(DSMetaData.authors)
-            .join(DataSet.feature_models)
-            .join(FeatureModel.fm_meta_data)
-            .filter(or_(*filters))
+            .outerjoin(DSMetaData.authors)
+            .outerjoin(DataSet.feature_models)
+            .outerjoin(FeatureModel.fm_meta_data)
+            .outerjoin(DataSet.eval_meta_data)
             .filter(DSMetaData.dataset_doi.isnot(None))  # Exclude datasets with empty dataset_doi
+            .distinct()
         )
+
+        if filters:
+            datasets = datasets.filter(or_(*filters))
+
+        selected_type = _parse_enum(DataSetType, dataset_type)
+        if selected_type is not None:
+            datasets = datasets.filter(self.model.dataset_type == selected_type)
+
+        # Evaluation filters make no sense for UVL datasets, so they are ignored there
+        if selected_type != DataSetType.UVL:
+            eval_filters = []
+            selected_task = _parse_enum(EvalTaskType, task)
+            if selected_task is not None:
+                eval_filters.append(EvalMetaData.task_type == selected_task)
+            for column, value in (
+                (EvalMetaData.languages, language),
+                (EvalMetaData.evaluation_metrics, metric),
+                (EvalMetaData.categories, category),
+            ):
+                value = _clean_value(value)
+                if value is not None:
+                    eval_filters.append(_csv_contains(column, value))
+
+            if eval_filters:
+                datasets = datasets.filter(self.model.dataset_type == DataSetType.EVAL, *eval_filters)
 
         if publication_type != "any":
             matching_type = None

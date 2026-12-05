@@ -18,7 +18,40 @@ const FILTER_DEFAULTS = {
     author: '',
     date_from: '',
     date_to: '',
+    dataset_type: 'any',
+    task: 'any',
+    language: 'any',
+    metric: 'any',
+    category: 'any',
 };
+
+// Filters that only apply to evaluation datasets.
+const EVAL_FILTERS = ['task', 'language', 'metric', 'category'];
+
+function eval_filters_apply() {
+    return document.getElementById('dataset_type').value !== 'uvl';
+}
+
+function toggle_eval_filters() {
+    document.getElementById('eval-filters').classList.toggle('d-none', !eval_filters_apply());
+}
+
+function eval_criteria() {
+    // Hidden filters are left out of both the request and the URL.
+    return Object.fromEntries(EVAL_FILTERS.map(key => [
+        key,
+        eval_filters_apply() ? document.getElementById(key).value : FILTER_DEFAULTS[key],
+    ]));
+}
+
+// Selects the option matching a URL value; values the select does not offer are ignored.
+function select_option(id, value) {
+    const select = document.getElementById(id);
+    const option = Array.from(select.options).find(opt => opt.value.toLowerCase() === value.trim().toLowerCase());
+    if (option) {
+        select.value = option.value;
+    }
+}
 
 function selected_tags() {
     return Array.from(document.querySelector('#tags').selectedOptions).map(option => option.value);
@@ -33,6 +66,8 @@ function get_search_criteria() {
         date_from: document.querySelector('#date_from').value,
         date_to: document.querySelector('#date_to').value,
         tags: selected_tags(),
+        dataset_type: document.querySelector('#dataset_type').value,
+        ...eval_criteria(),
     };
 }
 
@@ -63,11 +98,11 @@ function apply_url_params() {
         }
     });
 
-    const publicationType = document.getElementById('publication_type');
-    if (params.has('publication_type')
-        && Array.from(publicationType.options).some(option => option.value === params.get('publication_type'))) {
-        publicationType.value = params.get('publication_type');
-    }
+    ['publication_type', 'dataset_type', ...EVAL_FILTERS].forEach(key => {
+        if (params.has(key)) {
+            select_option(key, params.get(key));
+        }
+    });
 
     const sorting = params.get('sorting');
     if (sorting) {
@@ -103,6 +138,8 @@ function send_query() {
         // the search. When a control fires both, the abort guard collapses
         // them into a single repaint.
         ['input', 'change'].forEach(eventType => filter.addEventListener(eventType, () => {
+            toggle_eval_filters();
+
             const csrfToken = document.getElementById('csrf_token').value;
 
             const criteria = get_search_criteria();
@@ -198,6 +235,8 @@ function send_query() {
 
                                     </div>
 
+                                    ${eval_summary(dataset)}
+
                                     <div class="row">
 
                                         <div class="col-md-4 col-12">
@@ -230,6 +269,36 @@ function send_query() {
                 });
         }));
     });
+}
+
+function escape_html(value) {
+    const element = document.createElement('div');
+    element.textContent = value;
+    return element.innerHTML;
+}
+
+// Evaluation metadata of a result card; empty for UVL datasets.
+function eval_summary(dataset) {
+    const metadata = dataset.eval_meta_data;
+    if (dataset.dataset_type !== 'eval' || !metadata) return '';
+
+    const rows = [
+        ['Task', [(metadata.task_type || '').replace(/_/g, ' ')]],
+        ['Languages', metadata.languages],
+        ['Metrics', metadata.evaluation_metrics],
+        ['Categories', metadata.categories],
+    ];
+    return rows
+        .filter(([, values]) => values.some(value => value))
+        .map(([label, values]) => `
+            <div class="row mb-2">
+                <div class="col-md-4 col-12">
+                    <span class="text-secondary">${label}</span>
+                </div>
+                <div class="col-md-8 col-12">${escape_html(values.join(', '))}</div>
+            </div>
+        `)
+        .join('');
 }
 
 function formatDate(dateString) {
@@ -277,6 +346,11 @@ function clearFilters() {
     let publicationTypeSelect = document.querySelector('#publication_type');
     publicationTypeSelect.value = "any"; // replace "any" with whatever your default value is
     // publicationTypeSelect.dispatchEvent(new Event('input', {bubbles: true}));
+
+    // Reset the dataset type and the evaluation filters
+    ['dataset_type', ...EVAL_FILTERS].forEach(id => {
+        document.getElementById(id).value = FILTER_DEFAULTS[id];
+    });
 
     // Reset the author, date range and tag filters
     document.querySelector('#author').value = "";

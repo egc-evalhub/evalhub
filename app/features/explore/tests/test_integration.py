@@ -7,6 +7,7 @@ import pytest
 from app import db
 from app.features.auth.models import User
 from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
+from app.features.explore.tests.eval_corpus import seed_eval_corpus
 from app.features.featuremodel.models import FeatureModel, FMMetaData
 
 pytestmark = pytest.mark.integration
@@ -168,3 +169,54 @@ def test_search_combines_filters(test_app, test_client):
     assert [dataset["title"] for dataset in response.get_json()] == ["Home Banking"]
     payload["date_from"] = "2024-04-01"
     assert test_client.post("/explore", json=payload).get_json() == []
+
+
+def _seed_mixed_corpus(test_app):
+    _seed_corpus(test_app)
+    with test_app.app_context():
+        seed_eval_corpus()
+
+
+def test_search_serializes_eval_datasets(test_app, test_client):
+    _seed_mixed_corpus(test_app)
+    response = test_client.post("/explore", json={"dataset_type": "eval", "metric": "rouge"})
+    assert response.status_code == 200
+    [dataset] = response.get_json()
+    assert dataset["title"] == "French Summaries"
+    assert dataset["dataset_type"] == "eval"
+    assert dataset["eval_meta_data"]["task_type"] == "summarization"
+    assert dataset["eval_meta_data"]["languages"] == ["fr", "ent"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"task": "question_answering"},
+        {"language": "es"},
+        {"metric": "f1"},
+        {"category": "math"},
+    ],
+)
+def test_search_filters_by_each_eval_criterion(test_app, test_client, payload):
+    _seed_mixed_corpus(test_app)
+    response = test_client.post("/explore", json=payload)
+    assert [dataset["title"] for dataset in response.get_json()] == ["Arithmetic Bench"]
+
+
+def test_search_ignores_eval_filters_for_uvl_datasets(test_app, test_client):
+    _seed_mixed_corpus(test_app)
+    response = test_client.post("/explore", json={"dataset_type": "uvl", "language": "es"})
+    assert [dataset["title"] for dataset in response.get_json()] == ["Home Banking", "Car Configurator", "Smart Home"]
+
+
+def test_explore_page_offers_dataset_type_and_eval_filters(test_app, test_client):
+    _seed_mixed_corpus(test_app)
+    response = test_client.get("/explore")
+    assert response.status_code == 200
+    for field in (b'name="dataset_type"', b'name="task"', b'name="language"', b'name="metric"', b'name="category"'):
+        assert field in response.data
+    assert b'id="eval-filters"' in response.data
+    for value in (b"question_answering", b"es", b"rouge", b"reading comprehension"):
+        assert b'<option value="' + value + b'">' in response.data
+    # Values of unpublished datasets are not offered.
+    assert b'<option value="bleu">' not in response.data
