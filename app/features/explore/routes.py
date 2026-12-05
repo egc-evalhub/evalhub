@@ -22,5 +22,6 @@ def index():
 
 @explore_bp.route("/explore", methods=["POST"])
 def search():
-    datasets = explore_service.filter(**(request.get_json(silent=True) or {}))
+    criteria = request.get_json(silent=True)
+    datasets = explore_service.filter(**(criteria if isinstance(criteria, dict) else {}))
     return jsonify([dataset.to_dict() for dataset in datasets])
