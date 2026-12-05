@@ -446,7 +446,7 @@ class DataSetVersionService(BaseService):
                 validated_at=source.eval_meta_data.validated_at,
             )
         return copy
-    
+
 
 class AuthorService(BaseService):
     def __init__(self):
