@@ -52,7 +52,7 @@ def upload_dataset():
         return jsonify({"message": form.errors}), 400
 
     result = dataset_service.upload_dataset(form=form, current_user=current_user)
-    return jsonify({"message": result["message"]}), result["code"]
+    return jsonify({"status": result["status"], "message": result["message"]}), result["code"]
 
 
 @dataset_bp.route("/dataset/list", methods=["GET", "POST"])

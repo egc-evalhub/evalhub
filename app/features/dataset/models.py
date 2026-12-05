@@ -164,7 +164,9 @@ class DataSet(db.Model):
 
     def get_zenodo_url(self):
         if self.ds_meta_data.dataset_doi and self.ds_meta_data.deposition_id:
-            return f"https://zenodo.org/record/{self.ds_meta_data.deposition_id}"
+            from app.features.zenodo.services import get_zenodo_records_url
+
+            return f"{get_zenodo_records_url()}/{self.ds_meta_data.deposition_id}"
         return None
 
     def get_files_count(self):

@@ -77,6 +77,7 @@ class DataSetService(BaseService):
         self.hubfileviewrecord_repository = HubfileViewRecordRepository()
 
     def move_feature_models(self, dataset: DataSet):
+        """Move every persisted dataset file from staging into local storage."""
         current_user = AuthenticationService().get_authenticated_user()
         source_dir = current_user.temp_folder()
 
@@ -85,9 +86,8 @@ class DataSetService(BaseService):
 
         os.makedirs(dest_dir, exist_ok=True)
 
-        for feature_model in dataset.feature_models:
-            uvl_filename = feature_model.fm_meta_data.uvl_filename
-            shutil.move(os.path.join(source_dir, uvl_filename), dest_dir)
+        for hubfile in dataset.files():
+            shutil.move(os.path.join(source_dir, hubfile.name), dest_dir)
 
     def get_synchronized(self, current_user_id: int) -> DataSet:
         return self.repository.get_synchronized(current_user_id)
@@ -300,37 +300,66 @@ class DataSetService(BaseService):
             logger.exception("Exception while creating dataset locally: %s", exc)
             return {"status": "error", "code": 400, "message": str(exc)}
 
-        # ── Push to Zenodo (best-effort: failure here is "partial") ─────
+        # ── Push to the configured deposition service ───────────────────
         # Imported inside the method to avoid a circular import at module load.
         from app.features.zenodo.services import ZenodoService
 
         zenodo = ZenodoService()
-        zenodo_data = {}
         try:
             zenodo_data = zenodo.create_new_deposition(dataset) or {}
         except Exception as exc:
-            logger.exception("Exception while creating deposition in Zenodo: %s", exc)
+            logger.exception("Exception while creating the remote deposition: %s", exc)
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": f"Dataset saved locally but remote synchronization failed: {exc}",
+            }
 
-        if zenodo_data.get("conceptrecid"):
-            deposition_id = zenodo_data.get("id")
-            self.update_dsmetadata(dataset.ds_meta_data_id, deposition_id=deposition_id)
-            try:
-                for feature_model in dataset.feature_models:
-                    zenodo.upload_file(dataset, deposition_id, feature_model)
-                zenodo.publish_deposition(deposition_id)
-                deposition_doi = zenodo.get_doi(deposition_id)
-                self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=deposition_doi)
-            except Exception as exc:
-                msg = f"could not upload feature models to Zenodo and update DOI: {exc}"
-                # The local dataset already exists; surface a 200 with a warning.
-                return {"status": "partial", "code": 200, "message": msg}
+        deposition_id = zenodo_data.get("id")
+        if deposition_id is None:
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": "Dataset saved locally but the remote service returned no deposition id.",
+            }
+
+        self.update_dsmetadata(dataset.ds_meta_data_id, deposition_id=deposition_id)
+        try:
+            for hubfile in dataset.files():
+                zenodo.upload_file(
+                    deposition_id,
+                    hubfile.get_path(),
+                    filename=hubfile.name,
+                )
+
+            published = zenodo.publish_deposition(deposition_id) or {}
+            remote_deposition = zenodo.get_deposition(deposition_id)
+            deposition_doi = remote_deposition.get("doi") or published.get("doi")
+            concept_doi = remote_deposition.get("conceptdoi") or published.get("conceptdoi")
+            if not deposition_doi:
+                raise Exception("the published deposition did not return a DOI")
+
+            self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=deposition_doi)
+            if concept_doi:
+                self.update(dataset.id, concept_doi=concept_doi)
+        except Exception as exc:
+            logger.exception("Exception while publishing deposition %s: %s", deposition_id, exc)
+            return {
+                "status": "partial",
+                "code": 200,
+                "message": f"Dataset saved locally but remote publication is incomplete: {exc}",
+            }
 
         # ── Clean up the user's temp folder ─────────────────────────────
         temp_path = current_user.temp_folder()
         if os.path.isdir(temp_path):
             shutil.rmtree(temp_path)
 
-        return {"status": "ok", "code": 200, "message": "Everything works!"}
+        return {
+            "status": "ok",
+            "code": 200,
+            "message": "Dataset saved locally and published successfully.",
+        }
 
     def build_download_archive(self, dataset: DataSet) -> tuple[str, str]:
         """Zip the dataset's uploaded files and return ``(zip_path, filename)``.

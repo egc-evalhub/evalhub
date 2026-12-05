@@ -74,10 +74,11 @@ def test_get_zenodo_url_is_none_without_a_deposition_id():
     assert DataSet.get_zenodo_url(dataset) is None
 
 
-def test_get_zenodo_url_points_at_the_deposition_record():
+def test_get_zenodo_url_points_at_the_configured_deposition_record(monkeypatch):
+    monkeypatch.setenv("ZENODO_RECORDS_URL", "https://records.example.test/items/")
     dataset = SimpleNamespace(ds_meta_data=SimpleNamespace(deposition_id=42, dataset_doi="10.1234/dataset1"))
 
-    assert DataSet.get_zenodo_url(dataset) == "https://zenodo.org/record/42"
+    assert DataSet.get_zenodo_url(dataset) == "https://records.example.test/items/42"
 
 
 class _DataSetStub(SimpleNamespace):

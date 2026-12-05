@@ -269,6 +269,7 @@ class _FakeZenodo:
     """Stands in for ZenodoService; the class attributes script each scenario."""
 
     deposition = {"id": 4242, "conceptrecid": 1}
+    published = {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
     fail_upload = False
     uploaded = []
 
@@ -277,16 +278,16 @@ class _FakeZenodo:
             raise self.deposition
         return self.deposition
 
-    def upload_file(self, dataset, deposition_id, feature_model):
+    def upload_file(self, deposition_id, file_path, filename=None, content_type=None):
         if self.fail_upload:
             raise Exception("upload failed")
-        self.uploaded.append(feature_model.fm_meta_data.uvl_filename)
+        self.uploaded.append(filename)
 
     def publish_deposition(self, deposition_id):
-        return {}
+        return self.published
 
-    def get_doi(self, deposition_id):
-        return "10.5281/zenodo.4242"
+    def get_deposition(self, deposition_id):
+        return self.published
 
 
 @pytest.fixture
@@ -299,6 +300,7 @@ def upload_env(test_app, clean_database, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     _FakeZenodo.deposition = {"id": 4242, "conceptrecid": 1}
+    _FakeZenodo.published = {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
     _FakeZenodo.fail_upload = False
     _FakeZenodo.uploaded = []
     monkeypatch.setattr("app.features.zenodo.services.ZenodoService", _FakeZenodo)
@@ -328,6 +330,7 @@ def test_upload_dataset_persists_moves_and_publishes_the_files(upload_env):
     dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
     assert dataset.ds_meta_data.deposition_id == 4242
     assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
+    assert dataset.concept_doi == "10.5281/zenodo.1"
     assert sorted(_FakeZenodo.uploaded) == ["a.uvl", "b.uvl"]
     final_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{dataset.id}"
     assert sorted(os.listdir(final_dir)) == ["a.uvl", "b.uvl"]
@@ -365,8 +368,23 @@ def test_upload_dataset_keeps_the_local_dataset_when_the_deposition_cannot_be_cr
     _FakeZenodo.deposition = Exception("zenodo is down")
     service = _stage(owner, "a.uvl")
 
-    service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
 
+    assert result["status"] == "partial" and result["code"] == 200
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    assert dataset.ds_meta_data.deposition_id is None
+    assert dataset.ds_meta_data.dataset_doi is None
+    assert _FakeZenodo.uploaded == []
+
+
+def test_upload_dataset_reports_partial_when_remote_response_has_no_id(upload_env):
+    owner, _ = upload_env
+    _FakeZenodo.deposition = {"conceptrecid": None}
+    service = _stage(owner, "a.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+
+    assert result["status"] == "partial" and result["code"] == 200
     dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
     assert dataset.ds_meta_data.deposition_id is None
     assert dataset.ds_meta_data.dataset_doi is None
