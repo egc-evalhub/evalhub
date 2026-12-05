@@ -1,3 +1,4 @@
+import json
 import os
 
 from splent_framework.services.BaseService import BaseService
@@ -10,6 +11,9 @@ from app.features.hubfile.repositories import (
     HubfileRepository,
     HubfileViewRecordRepository,
 )
+
+PREVIEW_CASES = 5
+PREVIEW_MAX_LINE_BYTES = 64 * 1024
 
 
 class HubfileService(BaseService):
@@ -56,6 +60,29 @@ class HubfileService(BaseService):
             return None
         with open(path, "r") as f:
             return f.read()
+
+    def preview_jsonl(self, hubfile: Hubfile, limit: int = PREVIEW_CASES) -> list[dict]:
+        """Cases found in the first ``limit`` lines of a JSONL file, without loading the whole file.
+
+        The preview ends early at a line longer than ``PREVIEW_MAX_LINE_BYTES``; lines that
+        are not a JSON object are skipped. Returns ``[]`` if the file is missing.
+        """
+        path = self.get_path_by_hubfile(hubfile)
+        if not os.path.exists(path):
+            return []
+        cases = []
+        with open(path, "rb") as file:
+            for _ in range(limit):
+                line = file.readline(PREVIEW_MAX_LINE_BYTES + 1)
+                if not line or len(line) > PREVIEW_MAX_LINE_BYTES:
+                    break
+                try:
+                    record = json.loads(line.decode("utf-8-sig"))
+                except ValueError:
+                    continue
+                if isinstance(record, dict):
+                    cases.append(record)
+        return cases
 
 
 class HubfileDownloadRecordService(BaseService):

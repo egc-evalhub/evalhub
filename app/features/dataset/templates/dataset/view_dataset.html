@@ -173,6 +173,11 @@
 
         </div>
 
+        {% if dataset.is_eval() %}
+            {% include "dataset/_eval_metadata.html" %}
+            {% include "dataset/_eval_preview.html" %}
+        {% endif %}
+
         <div class="card">
 
             <div class="card-body">
@@ -220,6 +225,9 @@
 
     <div class="col-xl-4 col-lg-12 col-md-12 col-sm-12">
 
+        {% if dataset.is_eval() %}
+        {% include "dataset/_eval_files.html" %}
+        {% else %}
         <div class="list-group">
 
             <div class="list-group-item">
@@ -312,7 +320,7 @@
                 {% endfor %}
             {% endfor %}
         </div>
-        
+        {% endif %}
         
     
         <a href="/dataset/download/{{ dataset.id }}" class="btn btn-primary mt-3" style="border-radius: 5px;">

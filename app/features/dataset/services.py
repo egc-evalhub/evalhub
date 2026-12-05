@@ -209,6 +209,11 @@ class DataSetService(BaseService):
             )
             DraftFileService._fill_eval_metadata(hubfile, content, split)
 
+    def get_eval_previews(self, dataset: DataSet) -> dict[int, list[dict]]:
+        """First cases of every JSONL file the dataset page shows, by file id."""
+        hubfile_service = HubfileService()
+        return {file.id: hubfile_service.preview_jsonl(file) for file in dataset.files() if file.is_jsonl()}
+
     def update_dsmetadata(self, id, **kwargs):
         return self.dsmetadata_repository.update(id, **kwargs)
 
