@@ -144,8 +144,16 @@ class DataSet(db.Model):
         published = [version for version in self.versions if version.is_published()]
         return published[-1] if published else None
 
+    def current_version(self):
+        """Version the dataset page shows: the latest published one, or v1 while nothing is published."""
+        return self.latest_published_version() or self.latest_version()
+
     def files(self):
-        return list(self.hubfiles)
+        """Files of the current version. ``hubfiles`` holds the files of every version, drafts included."""
+        current = self.current_version()
+        if current is None:
+            return list(self.hubfiles)
+        return [file for file in self.hubfiles if file.data_set_version_id == current.id]
 
     def delete(self):
         db.session.delete(self)
@@ -160,10 +168,10 @@ class DataSet(db.Model):
         return None
 
     def get_files_count(self):
-        return len(self.hubfiles)
+        return len(self.files())
 
     def get_file_total_size(self):
-        return sum(file.size for file in self.hubfiles)
+        return sum(file.size for file in self.files())
 
     def get_file_total_size_for_human(self):
         from app.features.dataset.services import SizeService
@@ -191,7 +199,7 @@ class DataSet(db.Model):
             "url": self.get_uvlhub_doi(),
             "download": f'{request.host_url.rstrip("/")}/dataset/download/{self.id}',
             "zenodo": self.get_zenodo_url(),
-            "files": [file.to_dict() for file in self.hubfiles],
+            "files": [file.to_dict() for file in self.files()],
             "files_count": self.get_files_count(),
             "total_size_in_bytes": self.get_file_total_size(),
             "total_size_in_human_format": self.get_file_total_size_for_human(),

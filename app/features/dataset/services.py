@@ -7,13 +7,23 @@ from typing import Optional
 
 from flask import request
 from splent_framework.services.BaseService import BaseService
+from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from app.features.auth.services import AuthenticationService
-from app.features.dataset.models import DataSet, DSMetaData, DSViewRecord
+from app.features.dataset.models import (
+    Author,
+    DataSet,
+    DataSetVersion,
+    DataSetVersionState,
+    DSMetaData,
+    DSMetrics,
+    DSViewRecord,
+)
 from app.features.dataset.repositories import (
     AuthorRepository,
     DataSetRepository,
+    DataSetVersionRepository,
     DOIMappingRepository,
     DSDownloadRecordRepository,
     DSMetaDataRepository,
@@ -21,7 +31,7 @@ from app.features.dataset.repositories import (
 )
 from app.features.dataset.validators import validate_jsonl
 from app.features.featuremodel.repositories import FeatureModelRepository, FMMetaDataRepository
-from app.features.hubfile.models import FileType
+from app.features.hubfile.models import EvalFileMetaData, FileType, Hubfile
 from app.features.hubfile.repositories import (
     HubfileDownloadRecordRepository,
     HubfileRepository,
@@ -337,6 +347,105 @@ class DataSetService(BaseService):
     def get_uvlhub_doi(self, dataset: DataSet) -> str:
         domain = os.getenv("DOMAIN", "localhost")
         return f"http://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+
+
+class DraftVersionError(Exception):
+    """A draft version cannot be created. ``code`` is the HTTP status the route answers with."""
+
+    def __init__(self, message: str, code: int = 409):
+        super().__init__(message)
+        self.code = code
+
+
+class DataSetVersionService(BaseService):
+    def __init__(self):
+        super().__init__(DataSetVersionRepository())
+        self.hubfile_repository = HubfileRepository()
+
+    def create_draft(
+        self, dataset: DataSet, user, base_version_number: int, changelog: Optional[str] = None
+    ) -> DataSetVersion:
+        """Create draft v(n+1) from the latest published version vn of ``dataset``.
+
+        The draft gets a copy of the metadata and authors of vn and new file rows that
+        point to the same files on disk. ``base_version_number`` is the version the user
+        started from: if it is no longer the latest published one, the draft is refused.
+        """
+        if dataset.user_id != user.id:
+            raise DraftVersionError("Only the owner of the dataset can create a new version.", code=403)
+
+        published = self.repository.get_latest_published(dataset.id)
+        if published is None:
+            raise DraftVersionError("The dataset has no published version to start a new one from.")
+
+        latest = self.repository.get_latest(dataset.id)
+        if latest.is_draft():
+            raise DraftVersionError(f"The dataset already has a draft: version {latest.version_number}.")
+        if base_version_number != published.version_number:
+            raise DraftVersionError(
+                f"Version {base_version_number} is outdated: the latest published version is "
+                f"{published.version_number}."
+            )
+
+        session = self.repository.session
+        try:
+            draft = DataSetVersion(
+                data_set_id=dataset.id,
+                version_number=published.version_number + 1,
+                state=DataSetVersionState.DRAFT,
+                ds_meta_data=self._copy_metadata(published.ds_meta_data),
+                changelog=changelog,
+            )
+            session.add(draft)
+            session.flush()
+            for hubfile in self.hubfile_repository.get_by_version(published.id):
+                session.add(self._copy_file(hubfile, draft))
+            session.commit()
+        except IntegrityError as exc:
+            # Someone created the same version number at the same time.
+            session.rollback()
+            raise DraftVersionError("Another draft was created at the same time. Reload and try again.") from exc
+        return draft
+
+    @staticmethod
+    def _copy_metadata(source: DSMetaData) -> DSMetaData:
+        """Copy the descriptive metadata. DOIs and deposition belong to the published version."""
+        copy = DSMetaData(
+            title=source.title,
+            description=source.description,
+            publication_type=source.publication_type,
+            publication_doi=source.publication_doi,
+            tags=source.tags,
+        )
+        if source.ds_metrics is not None:
+            copy.ds_metrics = DSMetrics(
+                number_of_models=source.ds_metrics.number_of_models,
+                number_of_features=source.ds_metrics.number_of_features,
+            )
+        copy.authors = [
+            Author(name=author.name, affiliation=author.affiliation, orcid=author.orcid) for author in source.authors
+        ]
+        return copy
+
+    @staticmethod
+    def _copy_file(source: Hubfile, draft: DataSetVersion) -> Hubfile:
+        """New row for the draft that points to the same file on disk (same dataset and name)."""
+        copy = Hubfile(
+            name=source.name,
+            checksum=source.checksum,
+            size=source.size,
+            file_type=source.file_type,
+            data_set_id=source.data_set_id,
+            data_set_version_id=draft.id,
+        )
+        if source.eval_meta_data is not None:
+            copy.eval_meta_data = EvalFileMetaData(
+                split=source.eval_meta_data.split,
+                record_count=source.eval_meta_data.record_count,
+                detected_fields=source.eval_meta_data.detected_fields,
+                validated_at=source.eval_meta_data.validated_at,
+            )
+        return copy
 
 
 class AuthorService(BaseService):

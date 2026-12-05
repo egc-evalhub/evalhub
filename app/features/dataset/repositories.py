@@ -11,6 +11,7 @@ from app.features.dataset.models import (
     DataSet,
     DataSetType,
     DataSetVersion,
+    DataSetVersionState,
     DOIMapping,
     DSDownloadRecord,
     DSMetaData,
@@ -138,6 +139,17 @@ class DataSetVersionRepository(BaseRepository):
 
     def get_by_number(self, dataset_id: int, version_number: int) -> Optional[DataSetVersion]:
         return self.model.query.filter_by(data_set_id=dataset_id, version_number=version_number).first()
+
+    def get_latest(self, dataset_id: int) -> Optional[DataSetVersion]:
+        """Highest version of the dataset, draft or published."""
+        return self.model.query.filter_by(data_set_id=dataset_id).order_by(desc(self.model.version_number)).first()
+
+    def get_latest_published(self, dataset_id: int) -> Optional[DataSetVersion]:
+        return (
+            self.model.query.filter_by(data_set_id=dataset_id, state=DataSetVersionState.PUBLISHED)
+            .order_by(desc(self.model.version_number))
+            .first()
+        )
 
 
 class DOIMappingRepository(BaseRepository):

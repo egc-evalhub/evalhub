@@ -80,18 +80,48 @@ def test_get_zenodo_url_points_at_the_deposition_record():
     assert DataSet.get_zenodo_url(dataset) == "https://zenodo.org/record/42"
 
 
+class _DataSetStub(SimpleNamespace):
+    """Plain attributes plus the DataSet helpers that only read them."""
+
+    latest_version = DataSet.latest_version
+    latest_published_version = DataSet.latest_published_version
+    current_version = DataSet.current_version
+    files = DataSet.files
+    get_files_count = DataSet.get_files_count
+    get_file_total_size = DataSet.get_file_total_size
+
+
+def _version(version_id, published):
+    return SimpleNamespace(id=version_id, is_published=lambda: published)
+
+
 def test_files_and_sizes_are_aggregated_from_the_dataset_files():
-    dataset = SimpleNamespace(
+    dataset = _DataSetStub(
+        versions=[],
         hubfiles=[
             SimpleNamespace(size=100, feature_model_id=1),
             SimpleNamespace(size=200, feature_model_id=1),
             SimpleNamespace(size=724, feature_model_id=None),
-        ]
+        ],
     )
 
-    assert DataSet.get_files_count(dataset) == 3
-    assert DataSet.get_file_total_size(dataset) == 1024
-    assert len(DataSet.files(dataset)) == 3
+    assert dataset.get_files_count() == 3
+    assert dataset.get_file_total_size() == 1024
+    assert len(dataset.files()) == 3
+
+
+def test_files_of_a_draft_are_not_counted_twice():
+    dataset = _DataSetStub(
+        versions=[_version(1, published=True), _version(2, published=False)],
+        hubfiles=[
+            SimpleNamespace(size=100, data_set_version_id=1),
+            SimpleNamespace(size=100, data_set_version_id=2),
+        ],
+    )
+
+    assert dataset.current_version().id == 1
+    assert dataset.get_files_count() == 1
+    assert dataset.get_file_total_size() == 100
 
 
 def test_publication_type_none_is_the_documented_default_value():

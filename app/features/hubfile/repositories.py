@@ -31,6 +31,9 @@ class HubfileRepository(BaseRepository):
     def get_by_dataset(self, dataset_id: int) -> list[Hubfile]:
         return self.model.query.filter_by(data_set_id=dataset_id).order_by(self.model.id).all()
 
+    def get_by_version(self, version_id: int) -> list[Hubfile]:
+        return self.model.query.filter_by(data_set_version_id=version_id).order_by(self.model.id).all()
+
 
 class EvalFileMetaDataRepository(BaseRepository):
     def __init__(self):
