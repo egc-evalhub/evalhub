@@ -37,6 +37,7 @@ class Hubfile(db.Model):
     checksum = db.Column(db.String(120), nullable=False)
     size = db.Column(db.BigInteger, nullable=False)
     data_set_id = db.Column(db.Integer, db.ForeignKey("data_set.id"), nullable=False, index=True)
+    data_set_version_id = db.Column(db.Integer, db.ForeignKey("data_set_version.id"), nullable=False, index=True)
     feature_model_id = db.Column(db.Integer, db.ForeignKey("feature_model.id"), nullable=True)
     file_type = db.Column(
         SQLAlchemyEnum(FileType, native_enum=False, length=10, values_callable=enum_values),
@@ -93,8 +94,9 @@ def _fill_hubfile_defaults(mapper, connection, target):
     """Keep the UVL code paths working without passing the new columns.
 
     Code that only sets ``feature_model_id`` (as UVLHub always did) gets
-    ``data_set_id`` from that FeatureModel, and ``file_type`` is inferred from
-    the file name when it is not given.
+    ``data_set_id`` from that FeatureModel, ``file_type`` is inferred from
+    the file name when it is not given, and ``data_set_version_id`` defaults
+    to the latest version of the dataset.
     """
     if target.data_set_id is None and target.feature_model_id is not None:
         feature_model = db.metadata.tables["feature_model"]
@@ -103,6 +105,14 @@ def _fill_hubfile_defaults(mapper, connection, target):
         ).scalar()
     if target.file_type is None:
         target.file_type = FileType.from_filename(target.name)
+    if target.data_set_version_id is None and target.data_set_id is not None:
+        version = db.metadata.tables["data_set_version"]
+        target.data_set_version_id = connection.execute(
+            select(version.c.id)
+            .where(version.c.data_set_id == target.data_set_id)
+            .order_by(version.c.version_number.desc())
+            .limit(1)
+        ).scalar()
 
 
 class EvalFileMetaData(db.Model):

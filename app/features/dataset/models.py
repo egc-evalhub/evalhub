@@ -3,6 +3,7 @@ from enum import Enum
 
 from flask import request
 from sqlalchemy import Enum as SQLAlchemyEnum
+from sqlalchemy import event, select
 
 from app import db
 
@@ -46,6 +47,13 @@ class EvalTaskType(Enum):
     TRANSLATION = "translation"
     MULTIPLE_CHOICE = "multiple_choice"
     OTHER = "other"
+
+
+class DataSetVersionState(Enum):
+    """Lifecycle of a major dataset version."""
+
+    DRAFT = "draft"
+    PUBLISHED = "published"
 
 
 def enum_values(enum_class):
@@ -104,11 +112,20 @@ class DataSet(db.Model):
         default=DataSetType.UVL,
         server_default=DataSetType.UVL.value,
     )
+    concept_doi = db.Column(db.String(120))
 
     ds_meta_data = db.relationship("DSMetaData", backref=db.backref("data_set", uselist=False))
     feature_models = db.relationship("FeatureModel", backref="data_set", lazy=True, cascade="all, delete")
     hubfiles = db.relationship("Hubfile", backref="data_set", lazy=True, cascade="all, delete", order_by="Hubfile.id")
     eval_meta_data = db.relationship("EvalMetaData", backref="data_set", uselist=False, cascade="all, delete-orphan")
+
+    versions = db.relationship(
+        "DataSetVersion",
+        backref="data_set",
+        lazy=True,
+        cascade="all, delete-orphan",
+        order_by="DataSetVersion.version_number",
+    )
 
     def name(self):
         return self.ds_meta_data.title
@@ -118,6 +135,14 @@ class DataSet(db.Model):
 
     def is_eval(self):
         return self.dataset_type == DataSetType.EVAL
+
+    def latest_version(self):
+        """Highest version, draft or published."""
+        return self.versions[-1] if self.versions else None
+
+    def latest_published_version(self):
+        published = [version for version in self.versions if version.is_published()]
+        return published[-1] if published else None
 
     def files(self):
         return list(self.hubfiles)
@@ -171,6 +196,8 @@ class DataSet(db.Model):
             "total_size_in_bytes": self.get_file_total_size(),
             "total_size_in_human_format": self.get_file_total_size_for_human(),
             "eval_meta_data": self.eval_meta_data.to_dict() if self.eval_meta_data else None,
+            "concept_doi": self.concept_doi,
+            "versions": [version.to_dict() for version in self.versions],
         }
 
     def __repr__(self):
@@ -217,6 +244,73 @@ class EvalMetaData(db.Model):
 
     def __repr__(self):
         return f"EvalMetaData<dataset={self.data_set_id}, task={self.task_type}>"
+
+
+class DataSetVersion(db.Model):
+    """A major version of a dataset. Version 1 is created together with the dataset."""
+
+    __tablename__ = "data_set_version"
+    __table_args__ = (db.UniqueConstraint("data_set_id", "version_number", name="uq_data_set_version_number"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    data_set_id = db.Column(db.Integer, db.ForeignKey("data_set.id"), nullable=False)
+    version_number = db.Column(db.Integer, nullable=False)
+    state = db.Column(
+        SQLAlchemyEnum(DataSetVersionState, native_enum=False, length=20, values_callable=enum_values),
+        nullable=False,
+        default=DataSetVersionState.DRAFT,
+        server_default=DataSetVersionState.DRAFT.value,
+    )
+    ds_meta_data_id = db.Column(db.Integer, db.ForeignKey("ds_meta_data.id"), nullable=False)
+    changelog = db.Column(db.Text)
+    version_doi = db.Column(db.String(120))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    published_at = db.Column(db.DateTime)
+
+    ds_meta_data = db.relationship("DSMetaData")
+    files = db.relationship("Hubfile", backref="data_set_version", lazy=True, order_by="Hubfile.id")
+
+    def is_draft(self):
+        return self.state == DataSetVersionState.DRAFT
+
+    def is_published(self):
+        return self.state == DataSetVersionState.PUBLISHED
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "version_number": self.version_number,
+            "state": self.state.value if self.state else None,
+            "changelog": self.changelog,
+            "version_doi": self.version_doi,
+            "created_at": self.created_at,
+            "published_at": self.published_at,
+            "files_count": len(self.files),
+        }
+
+    def __repr__(self):
+        return f"DataSetVersion<dataset={self.data_set_id}, v{self.version_number}, {self.state}>"
+
+
+@event.listens_for(DataSet, "after_insert")
+def _create_first_version(mapper, connection, target):
+    """Every dataset starts with version 1, so code that creates datasets needs no change."""
+    ds_meta_data = db.metadata.tables["ds_meta_data"]
+    doi = connection.execute(
+        select(ds_meta_data.c.dataset_doi).where(ds_meta_data.c.id == target.ds_meta_data_id)
+    ).scalar()
+    created_at = target.created_at or datetime.utcnow()
+    connection.execute(
+        DataSetVersion.__table__.insert().values(
+            data_set_id=target.id,
+            version_number=1,
+            state=DataSetVersionState.PUBLISHED if doi else DataSetVersionState.DRAFT,
+            ds_meta_data_id=target.ds_meta_data_id,
+            version_doi=doi,
+            created_at=created_at,
+            published_at=created_at if doi else None,
+        )
+    )
 
 
 class DSDownloadRecord(db.Model):
