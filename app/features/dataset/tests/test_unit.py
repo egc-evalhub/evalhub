@@ -133,7 +133,7 @@ def test_publication_type_none_is_the_documented_default_value():
 def test_validate_jsonl_accepts_required_and_optional_fields():
     content = (
         b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
-        b'{"id":"case-2","input":"Other","expected_output":"Result","category":"optional"}\n'
+        b'{"id":"case-2","input":"Other","expected_output":["Result","Alternative"],"category":"optional"}\n'
     )
 
     assert validate_jsonl(content, "valid.jsonl") == []
@@ -163,7 +163,16 @@ def test_validate_jsonl_reports_file_and_line(content, expected_error):
     [
         ("id", True, "field 'id' must be a string or integer"),
         ("input", 123, "field 'input' must be a string"),
-        ("expected_output", ["answer"], "field 'expected_output' must be a string"),
+        (
+            "expected_output",
+            ["answer", 2],
+            "field 'expected_output' must be a string or list of strings",
+        ),
+        (
+            "expected_output",
+            {"answer": "value"},
+            "field 'expected_output' must be a string or list of strings",
+        ),
     ],
 )
 def test_validate_jsonl_rejects_invalid_required_field_types(field, value, expected_error):

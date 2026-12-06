@@ -11,6 +11,40 @@ pytestmark = pytest.mark.integration
 API_PATH = "/api/deposit/depositions"
 
 
+def test_production_fakenodo_rejects_missing_and_invalid_tokens(protected_fakenodo_client):
+    missing = protected_fakenodo_client.get(API_PATH)
+    invalid = protected_fakenodo_client.get(f"{API_PATH}?access_token=wrong-token")
+
+    assert missing.status_code == 401
+    assert missing.get_json()["error"] == "unauthorized"
+    assert invalid.status_code == 401
+    assert invalid.get_json()["error"] == "unauthorized"
+
+
+def test_production_fakenodo_accepts_configured_token(protected_fakenodo_client):
+    query_response = protected_fakenodo_client.post(
+        f"{API_PATH}?access_token=preproduction-secret",
+        json={"metadata": {"title": "Protected dataset"}},
+    )
+    bearer_response = protected_fakenodo_client.get(
+        f"{API_PATH}/{query_response.get_json()['id']}",
+        headers={"Authorization": "Bearer preproduction-secret"},
+    )
+
+    assert query_response.status_code == 201
+    assert bearer_response.status_code == 200
+    assert bearer_response.get_json()["metadata"]["title"] == "Protected dataset"
+
+
+def test_production_fakenodo_fails_closed_without_a_server_token(protected_fakenodo_app):
+    protected_fakenodo_app.config["FAKENODO_ACCESS_TOKEN"] = None
+
+    response = protected_fakenodo_app.test_client().get(API_PATH)
+
+    assert response.status_code == 503
+    assert response.get_json()["error"] == "configuration_error"
+
+
 def _create_and_publish(fakenodo_client, title="Version one"):
     created = fakenodo_client.post(API_PATH, json={"metadata": {"title": title}}).get_json()
     uploaded = fakenodo_client.post(

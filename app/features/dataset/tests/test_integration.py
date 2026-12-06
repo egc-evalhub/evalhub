@@ -211,6 +211,23 @@ def test_valid_jsonl_file_can_be_uploaded_and_then_deleted(test_client, monkeypa
     assert deleted.status_code == 200
 
 
+def test_jsonl_with_multiple_expected_outputs_can_be_uploaded(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    content = b'{"id":"case-1","input":"Question","expected_output":["Answer","Alternative"]}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(content), "multiple-answers.jsonl")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filename"] == "multiple-answers.jsonl"
+    stored = tmp_path / "uploads" / "temp" / str(user_id) / "multiple-answers.jsonl"
+    assert stored.read_bytes() == content
+
+
 def test_multiple_jsonl_files_are_validated_and_uploaded_together(test_client, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _signup(test_client)

@@ -1,15 +1,20 @@
-# Fakenodo development feature
+# Fakenodo feature
 
 Fakenodo implements the small subset of the Zenodo deposition API that EvalHub
-uses in development. Its API base is:
+uses in development and preproduction. Its API base is:
 
 ```text
 /api/deposit/depositions
 ```
 
-The feature is registered only in `features_dev`. It stores its state in the
-JSON file configured by `FAKENODO_STORAGE_PATH`, defaulting to
-`instance/fakenodo/depositions.json`, and never reads a Zenodo access token.
+The feature is registered in `features_dev` and `features_prod`. It stores its
+state in the JSON file configured by `FAKENODO_STORAGE_PATH`, defaulting to
+`instance/fakenodo/depositions.json`.
+
+Development remains available without credentials. Production requires the
+shared `ZENODO_ACCESS_TOKEN` (or `FAKENODO_ACCESS_TOKEN`) on every request and
+returns `401` for a missing or invalid token. If production authentication is
+enabled without configuring a server token, the API fails closed with `503`.
 
 ## Architecture decision
 
@@ -50,5 +55,5 @@ ZENODO_READ_TIMEOUT=30
 ```
 
 `ZENODO_API_URL` is used only for API requests and `ZENODO_RECORDS_URL` builds
-the public link shown by EvalHub. `ZENODO_ACCESS_TOKEN` remains optional: when
-it is empty or absent, EvalHub does not send an `access_token` parameter.
+the public link shown by EvalHub. `ZENODO_ACCESS_TOKEN` remains optional in
+development; it is mandatory when Fakenodo is exposed in production.
