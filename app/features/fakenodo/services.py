@@ -131,12 +131,14 @@ class FakenodoService:
                 raise IncompleteDepositionError("The deposition must contain at least one file before publication")
 
             doi = f"{self.DOI_PREFIX}.{deposition.id}"
-            conceptrecid = deposition.conceptrecid or deposition.id
+            conceptrecid = deposition.conceptrecid
             if deposition.previous_version_id is not None:
                 previous = self.repository.get(deposition.previous_version_id)
                 conceptrecid = previous.conceptrecid or previous.id
                 if self._file_signature(deposition.files) == self._file_signature(previous.files):
                     doi = previous.doi or doi
+            if conceptrecid is None:
+                conceptrecid = self.repository.reserve_id()
             conceptdoi = f"{self.DOI_PREFIX}.{conceptrecid}"
             published = self.repository.publish(
                 deposition.id,

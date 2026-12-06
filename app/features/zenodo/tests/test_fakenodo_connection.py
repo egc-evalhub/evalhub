@@ -104,7 +104,7 @@ def test_fakenodo_round_trip_without_access_token(monkeypatch, tmp_path):
         stored = service.get_deposition(created["id"])
 
     assert published["doi"] == "10.5281/zenodo.1"
-    assert stored["conceptdoi"] == "10.5281/zenodo.1"
+    assert stored["conceptdoi"] == "10.5281/zenodo.2"
     assert [file["filename"] for file in stored["files"]] == ["model.uvl", "cases.jsonl"]
     assert service.get_record_url(created["id"]) == f"{api_url}/1"
     assert all(url.startswith(api_url) for _method, url, _kwargs in adapter.calls)
