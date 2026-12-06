@@ -22,12 +22,11 @@ features_dev = [
     "fakenodo",
     "webhook",
 ]
-# webhook is deliberately in BOTH env lists: production needs /webhook/deploy
-# for the CD pipeline (CD_webhook.yml posts there after a green Pytest run),
-# and development/testing need it for its own test suite. The endpoint refuses
-# outright when WEBHOOK_TOKEN is not configured, so enabling it in production
-# does not open an unauthenticated surface.
+# Environment-specific features exposed in production fail closed without
+# their credentials: Fakenodo requires ZENODO_ACCESS_TOKEN and webhook requires
+# WEBHOOK_TOKEN. Development keeps both available for local workflows/tests.
 features_prod = [
+    "fakenodo",
     "webhook",
 ]
 

@@ -1,5 +1,7 @@
 """HTTP subset of the Zenodo depositions API used by EvalHub."""
 
+from hmac import compare_digest
+
 from flask import current_app, jsonify, request, url_for
 
 from app.features.fakenodo import fakenodo_bp
@@ -17,6 +19,35 @@ from app.features.fakenodo.services import (
 )
 
 API_PATH = "/api/deposit/depositions"
+
+
+@fakenodo_bp.before_request
+def require_production_token():
+    """Keep local development tokenless and fail closed when exposed in production."""
+    if not current_app.config.get("FAKENODO_REQUIRE_AUTH", False):
+        return None
+
+    expected_token = current_app.config.get("FAKENODO_ACCESS_TOKEN")
+    if not expected_token:
+        current_app.logger.error("Fakenodo authentication is required but no access token is configured")
+        return (
+            jsonify(
+                {
+                    "error": "configuration_error",
+                    "message": "Fakenodo authentication is not configured",
+                }
+            ),
+            503,
+        )
+
+    supplied_token = request.args.get("access_token")
+    authorization = request.headers.get("Authorization", "")
+    if not supplied_token and authorization.startswith("Bearer "):
+        supplied_token = authorization.removeprefix("Bearer ").strip()
+
+    if not supplied_token or not compare_digest(supplied_token, expected_token):
+        return jsonify({"error": "unauthorized", "message": "A valid access token is required"}), 401
+    return None
 
 
 def _service() -> FakenodoService:
