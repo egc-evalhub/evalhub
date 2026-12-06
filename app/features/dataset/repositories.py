@@ -4,7 +4,7 @@ from typing import Optional
 
 from flask_login import current_user
 from splent_framework.repositories.BaseRepository import BaseRepository
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 
 from app.features.dataset.models import (
     Author,
@@ -126,6 +126,9 @@ class DataSetRepository(BaseRepository):
     def count_by_type(self, dataset_type: DataSetType) -> int:
         return self.model.query.filter(DataSet.dataset_type == dataset_type).count()
 
+    def get_by_concept_doi(self, concept_doi: str) -> Optional[DataSet]:
+        return self.model.query.filter_by(concept_doi=concept_doi).first()
+
     def latest_synchronized(self):
         return (
             self.model.query.join(DSMetaData)
@@ -146,6 +149,14 @@ class DataSetVersionRepository(BaseRepository):
     def get_latest(self, dataset_id: int) -> Optional[DataSetVersion]:
         """Highest version of the dataset, draft or published."""
         return self.model.query.filter_by(data_set_id=dataset_id).order_by(desc(self.model.version_number)).first()
+
+    def get_by_doi(self, doi: str) -> Optional[DataSetVersion]:
+        return (
+            self.model.query.join(DSMetaData, DataSetVersion.ds_meta_data_id == DSMetaData.id)
+            .filter(or_(DataSetVersion.version_doi == doi, DSMetaData.dataset_doi == doi))
+            .order_by(DataSetVersion.version_number)
+            .first()
+        )
 
     def get_latest_published(self, dataset_id: int) -> Optional[DataSetVersion]:
         return (

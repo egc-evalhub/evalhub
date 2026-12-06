@@ -193,6 +193,11 @@ class DataSet(db.Model):
 
         return DataSetService().get_eval_stats(self)
 
+    def get_concept_uvlhub_doi(self):
+        from app.features.dataset.services import DataSetService
+
+        return DataSetService.doi_url(self.concept_doi) if self.concept_doi else None
+
     def to_dict(self):
         return {
             "title": self.ds_meta_data.title,
@@ -295,6 +300,33 @@ class DataSetVersion(db.Model):
     def is_published(self):
         return self.state == DataSetVersionState.PUBLISHED
 
+    def get_doi(self):
+        return self.version_doi or self.ds_meta_data.dataset_doi
+
+    def is_public(self):
+        return self.is_published() or bool(self.get_doi())
+
+    def is_latest_published(self):
+        return self.data_set.latest_published_version() is self
+
+    def get_zenodo_url(self):
+        if self.get_doi() and self.ds_meta_data.deposition_id:
+            from app.features.zenodo.services import get_zenodo_records_url
+
+            return f"{get_zenodo_records_url()}/{self.ds_meta_data.deposition_id}"
+        return None
+
+    def get_file_total_size_for_human(self):
+        from app.features.dataset.services import SizeService
+
+        return SizeService().get_human_readable_size(sum(file.size for file in self.files))
+
+    def get_uvlhub_doi(self):
+        from app.features.dataset.services import DataSetService
+
+        doi = self.get_doi()
+        return DataSetService.doi_url(doi) if doi else None
+
     def to_dict(self):
         return {
             "id": self.id,
@@ -305,6 +337,26 @@ class DataSetVersion(db.Model):
             "created_at": self.created_at,
             "published_at": self.published_at,
             "files_count": len(self.files),
+        }
+
+    def to_detail_dict(self):
+        meta = self.ds_meta_data
+        return {
+            **self.to_dict(),
+            "dataset_id": self.data_set_id,
+            "title": meta.title,
+            "description": meta.description,
+            "publication_type": meta.publication_type.value if meta.publication_type else None,
+            "publication_doi": meta.publication_doi,
+            "tags": meta.tags.split(",") if meta.tags else [],
+            "authors": [author.to_dict() for author in meta.authors],
+            "doi": self.get_doi(),
+            "url": self.get_uvlhub_doi(),
+            "concept_doi": self.data_set.concept_doi,
+            "is_latest": self.is_latest_published(),
+            "download": f'{request.host_url.rstrip("/")}/dataset/{self.data_set_id}/versions/'
+            f"{self.version_number}/download",
+            "files": [file.to_dict() for file in self.files],
         }
 
     def __repr__(self):
