@@ -112,3 +112,14 @@ def test_repository_rejects_a_version_from_a_draft_or_old_record(tmp_path):
     repository.create_version(first.id)
     with pytest.raises(InvalidVersionStateError):
         repository.create_version(first.id)
+
+
+def test_reserve_id_takes_an_id_without_creating_a_deposition(tmp_path):
+    repository = FakenodoRepository(tmp_path / "fakenodo.json")
+
+    first = repository.create({"title": "First"})
+    reserved = repository.reserve_id()
+    second = repository.create({"title": "Second"})
+
+    assert (first.id, reserved, second.id) == (1, 2, 3)
+    assert [deposition.id for deposition in repository.list()] == [1, 3]

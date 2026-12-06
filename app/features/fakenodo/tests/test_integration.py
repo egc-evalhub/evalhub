@@ -181,14 +181,15 @@ def test_publish_deposition_generates_identifiers_and_persists_them(fakenodo_cli
     assert response.get_json() == {
         "id": 1,
         "doi": "10.5281/zenodo.1",
-        "conceptrecid": 1,
+        "conceptrecid": 2,
     }
     published = fakenodo_client.get(f"{API_PATH}/1").get_json()
     assert published["state"] == "published"
     assert published["submitted"] is True
     assert published["doi"] == "10.5281/zenodo.1"
-    assert published["conceptrecid"] == 1
-    assert published["conceptdoi"] == "10.5281/zenodo.1"
+    assert published["conceptrecid"] == 2
+    assert published["conceptdoi"] == "10.5281/zenodo.2"
+    assert fakenodo_client.get(f"{API_PATH}/2").status_code == 404
 
 
 def test_published_deposition_cannot_be_published_again(fakenodo_client):
@@ -245,13 +246,13 @@ def test_new_version_copies_the_published_deposition(fakenodo_app, fakenodo_clie
 
     assert response.status_code == 201
     draft = response.get_json()
-    assert draft["id"] == 2
+    assert draft["id"] == 3
     assert draft["state"] == "draft"
     assert draft["submitted"] is False
     assert draft["version"] == 2
     assert draft["previous_version_id"] == 1
     assert draft["conceptrecid"] == first["conceptrecid"]
-    assert draft["conceptdoi"] == "10.5281/zenodo.1"
+    assert draft["conceptdoi"] == "10.5281/zenodo.2"
     assert draft["doi"] == first["doi"]
     assert draft["metadata"] == {"title": "Version one"}
     assert draft["links"]["previous"].endswith(f"{API_PATH}/1")
@@ -259,7 +260,7 @@ def test_new_version_copies_the_published_deposition(fakenodo_app, fakenodo_clie
     previous = fakenodo_client.get(f"{API_PATH}/1")
     assert previous.status_code == 200
     assert previous.get_json()["state"] == "published"
-    copied_file = Path(fakenodo_app.config["FAKENODO_FILES_PATH"]) / "2" / "model.uvl"
+    copied_file = Path(fakenodo_app.config["FAKENODO_FILES_PATH"]) / "3" / "model.uvl"
     assert copied_file.read_bytes() == b"features\n\tRoot\n"
 
 
@@ -268,17 +269,17 @@ def test_metadata_only_version_preserves_the_doi(fakenodo_client):
     fakenodo_client.post(f"{API_PATH}/1/actions/newversion")
 
     updated = fakenodo_client.put(
-        f"{API_PATH}/2",
+        f"{API_PATH}/3",
         json={"metadata": {"title": "Updated metadata"}},
     )
-    published = fakenodo_client.post(f"{API_PATH}/2/actions/publish")
+    published = fakenodo_client.post(f"{API_PATH}/3/actions/publish")
 
     assert updated.status_code == 200
     assert updated.get_json()["metadata"] == {"title": "Updated metadata"}
     assert published.status_code == 202
     assert published.get_json()["doi"] == first["doi"]
     assert published.get_json()["conceptrecid"] == first["conceptrecid"]
-    assert fakenodo_client.get(f"{API_PATH}/2").get_json()["conceptdoi"] == "10.5281/zenodo.1"
+    assert fakenodo_client.get(f"{API_PATH}/3").get_json()["conceptdoi"] == "10.5281/zenodo.2"
     assert fakenodo_client.get(f"{API_PATH}/1").get_json()["metadata"] == {"title": "Version one"}
 
 
@@ -286,43 +287,43 @@ def test_file_change_generates_a_new_doi_and_keeps_the_concept(fakenodo_client):
     first = _create_and_publish(fakenodo_client)
     fakenodo_client.post(f"{API_PATH}/1/actions/newversion")
     uploaded = fakenodo_client.post(
-        f"{API_PATH}/2/files",
+        f"{API_PATH}/3/files",
         data={"file": (BytesIO(b'{"case": 1}\n'), "cases.jsonl")},
         content_type="multipart/form-data",
     )
 
-    published = fakenodo_client.post(f"{API_PATH}/2/actions/publish")
+    published = fakenodo_client.post(f"{API_PATH}/3/actions/publish")
 
     assert uploaded.status_code == 201
     assert published.status_code == 202
-    assert published.get_json()["doi"] == "10.5281/zenodo.2"
+    assert published.get_json()["doi"] == "10.5281/zenodo.3"
     assert published.get_json()["doi"] != first["doi"]
     assert published.get_json()["conceptrecid"] == first["conceptrecid"]
-    assert fakenodo_client.get(f"{API_PATH}/2").get_json()["conceptdoi"] == "10.5281/zenodo.1"
+    assert fakenodo_client.get(f"{API_PATH}/3").get_json()["conceptdoi"] == "10.5281/zenodo.2"
     assert fakenodo_client.get(f"{API_PATH}/1").status_code == 200
-    assert fakenodo_client.get(f"{API_PATH}/2").status_code == 200
+    assert fakenodo_client.get(f"{API_PATH}/3").status_code == 200
 
 
 def test_versions_are_created_in_order(fakenodo_client):
     _create_and_publish(fakenodo_client)
     fakenodo_client.post(f"{API_PATH}/1/actions/newversion")
-    fakenodo_client.put(f"{API_PATH}/2", json={"metadata": {"title": "Version two"}})
-    fakenodo_client.post(f"{API_PATH}/2/actions/publish")
+    fakenodo_client.put(f"{API_PATH}/3", json={"metadata": {"title": "Version two"}})
+    fakenodo_client.post(f"{API_PATH}/3/actions/publish")
 
-    third = fakenodo_client.post(f"{API_PATH}/2/actions/newversion")
+    third = fakenodo_client.post(f"{API_PATH}/3/actions/newversion")
 
     assert third.status_code == 201
-    assert third.get_json()["id"] == 3
+    assert third.get_json()["id"] == 4
     assert third.get_json()["version"] == 3
-    assert third.get_json()["previous_version_id"] == 2
-    assert third.get_json()["conceptrecid"] == 1
+    assert third.get_json()["previous_version_id"] == 3
+    assert third.get_json()["conceptrecid"] == 2
 
 
 def test_new_version_requires_the_latest_published_deposition(fakenodo_client):
     _create_and_publish(fakenodo_client)
     created = fakenodo_client.post(f"{API_PATH}/1/actions/newversion")
 
-    from_draft = fakenodo_client.post(f"{API_PATH}/2/actions/newversion")
+    from_draft = fakenodo_client.post(f"{API_PATH}/3/actions/newversion")
     from_old_version = fakenodo_client.post(f"{API_PATH}/1/actions/newversion")
 
     assert created.status_code == 201

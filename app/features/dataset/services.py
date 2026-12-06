@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import uuid
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from flask import request
 from splent_framework.services.BaseService import BaseService
@@ -210,16 +210,16 @@ class DataSetService(BaseService):
             )
             DraftFileService._fill_eval_metadata(hubfile, content, split)
 
-    def get_eval_previews(self, dataset: DataSet) -> dict[int, list[dict]]:
-        """First cases of every JSONL file the dataset page shows, by file id."""
+    def get_eval_previews(self, dataset: DataSet, version: Optional[DataSetVersion] = None) -> dict[int, list[dict]]:
         hubfile_service = HubfileService()
-        return {file.id: hubfile_service.preview_jsonl(file) for file in dataset.files() if file.is_jsonl()}
+        files = version.files if version is not None else dataset.files()
+        return {file.id: hubfile_service.preview_jsonl(file) for file in files if file.is_jsonl()}
 
-    def get_eval_stats(self, dataset: DataSet) -> dict:
-        """Case statistics of the JSONL files of the current version."""
+    def get_eval_stats(self, dataset: DataSet, version: Optional[DataSetVersion] = None) -> dict:
         hubfile_service = HubfileService()
+        files = version.files if version is not None else dataset.files()
         return compute_eval_stats(
-            [(file.name, hubfile_service.get_path_by_hubfile(file)) for file in dataset.files() if file.is_jsonl()]
+            [(file.name, hubfile_service.get_path_by_hubfile(file)) for file in files if file.is_jsonl()]
         )
 
     def count_synchronized_eval_datasets(self) -> int:
@@ -426,11 +426,13 @@ class DataSetService(BaseService):
             "message": "Dataset saved locally and published successfully.",
         }
 
-    def build_download_archive(self, dataset: DataSet) -> tuple[str, str]:
+    def build_download_archive(self, dataset: DataSet, version: Optional[DataSetVersion] = None) -> tuple[str, str]:
         """Zip the dataset's uploaded files and return ``(zip_path, filename)``.
 
         A dataset on its first version zips its upload folder (draft folders left out). Once a
         later major version is published, the archive holds exactly the files of that version.
+        With ``version`` (#23) the archive holds exactly the files of that version, so every
+        version can still be downloaded as it was published, and is named ``dataset_<id>_v<n>.zip``.
 
         ``zip_path`` lives under a fresh tempdir; the caller is responsible for
         sending it (usually via ``send_from_directory``) — Linux keeps the
@@ -443,11 +445,16 @@ class DataSetService(BaseService):
         working_dir = os.getenv("WORKING_DIR", "")
         source_dir = os.path.join(working_dir, "uploads", f"user_{dataset.user_id}", f"dataset_{dataset.id}")
         tmp_dir = tempfile.mkdtemp()
-        zip_name = f"dataset_{dataset.id}.zip"
+        zip_name = (
+            f"dataset_{dataset.id}.zip" if version is None else f"dataset_{dataset.id}_v{version.version_number}.zip"
+        )
         zip_path = os.path.join(tmp_dir, zip_name)
 
         current = dataset.current_version()
         with ZipFile(zip_path, "w") as zipf:
+            if version is not None:
+                self._zip_files(zipf, version.files, zip_name[:-4])
+                return tmp_dir, zip_name
             if current is not None and current.is_published() and current.version_number > 1:
                 self._zip_files(zipf, dataset.files(), zip_name[:-4])
                 return tmp_dir, zip_name
@@ -471,9 +478,13 @@ class DataSetService(BaseService):
                 continue
             zipf.write(path, arcname=os.path.join(folder, file.name))
 
-    def get_uvlhub_doi(self, dataset: DataSet) -> str:
+    @staticmethod
+    def doi_url(doi: str) -> str:
         domain = os.getenv("DOMAIN", "localhost")
-        return f"http://{domain}/doi/{dataset.ds_meta_data.dataset_doi}"
+        return f"http://{domain}/doi/{doi}"
+
+    def get_uvlhub_doi(self, dataset: DataSet) -> str:
+        return self.doi_url(dataset.ds_meta_data.dataset_doi)
 
 
 class DraftVersionError(Exception):
@@ -533,6 +544,13 @@ class DataSetVersionService(BaseService):
             session.rollback()
             raise DraftVersionError("Another draft was created at the same time. Reload and try again.") from exc
         return draft
+
+    def get_visible(self, dataset: DataSet, user, version_number: int) -> DataSetVersion:
+        version = self.repository.get_by_number(dataset.id, version_number)
+        is_owner = getattr(user, "is_authenticated", False) and user.id == dataset.user_id
+        if version is None or not (version.is_public() or is_owner):
+            raise DraftVersionError(f"The dataset has no version {version_number}.", code=404)
+        return version
 
     def mark_published(self, version: DataSetVersion, doi: str, concept_doi: Optional[str] = None) -> None:
         """Mark ``version`` as published with ``doi``. It becomes the latest version of its dataset."""
@@ -937,6 +955,35 @@ class DOIMappingService(BaseService):
             return doi_mapping.dataset_doi_new
         else:
             return None
+
+
+class ResolvedDOI(NamedTuple):
+    dataset: DataSet
+    version: DataSetVersion
+    is_concept: bool  # True when the DOI names every version (concept DOI), not only this one
+
+
+class DOIResolutionService(BaseService):
+    """Find the version a DOI points to (#23).
+
+    A version DOI points to that exact version. The concept DOI, shared by every version,
+    points to the latest published one. A version DOI is looked up first, so a DOI that
+    already opened a version keeps opening it.
+    """
+
+    def __init__(self):
+        super().__init__(DataSetVersionRepository())
+        self.dataset_repository = DataSetRepository()
+
+    def resolve(self, doi: str) -> Optional[ResolvedDOI]:
+        version = self.repository.get_by_doi(doi)
+        if version is not None:
+            return ResolvedDOI(version.data_set, version, False)
+        dataset = self.dataset_repository.get_by_concept_doi(doi)
+        latest = dataset.latest_published_version() if dataset else None
+        if latest is not None:
+            return ResolvedDOI(dataset, latest, True)
+        return None
 
 
 class SizeService:

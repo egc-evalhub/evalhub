@@ -3,7 +3,7 @@
 
         <h3>Preview of the first cases</h3>
 
-        {% for file in dataset.files() if file.is_jsonl() %}
+        {% for file in files if file.is_jsonl() %}
             <h5 class="mt-3">{{ file.name }}</h5>
 
             {% if previews.get(file.id) %}

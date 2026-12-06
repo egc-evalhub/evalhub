@@ -412,13 +412,13 @@ def test_publishing_through_fakenodo_keeps_local_and_remote_in_sync(test_app, cl
         version = VersionPublicationService().publish(dataset, owner, 2)
 
         assert version.is_published()
-        assert version.ds_meta_data.deposition_id == 2
-        assert version.version_doi == "10.5281/zenodo.2"
-        assert dataset.concept_doi == "10.5281/zenodo.1"
-        remote_v2 = zenodo.get_deposition(2)
+        assert version.ds_meta_data.deposition_id == 3
+        assert version.version_doi == "10.5281/zenodo.3"
+        assert dataset.concept_doi == "10.5281/zenodo.2"
+        remote_v2 = zenodo.get_deposition(3)
         assert sorted(file["filename"] for file in remote_v2["files"]) == ["extra.jsonl", "test.jsonl"]
         assert remote_v2["metadata"]["version"] == "2.0"
-        assert remote_v2["conceptdoi"] == "10.5281/zenodo.1"
+        assert remote_v2["conceptdoi"] == "10.5281/zenodo.2"
         assert [file["filename"] for file in zenodo.get_deposition(1)["files"]] == ["test.jsonl"]
         assert dataset.latest_published_version().version_number == 2
 

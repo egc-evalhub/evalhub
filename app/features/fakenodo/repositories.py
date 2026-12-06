@@ -70,6 +70,14 @@ class FakenodoRepository:
             self._save(data)
             return deposition
 
+    def reserve_id(self) -> int:
+        with self._lock:
+            data = self._load()
+            reserved = data["next_id"]
+            data["next_id"] = reserved + 1
+            self._save(data)
+            return reserved
+
     def list(self) -> list[Deposition]:
         with self._lock:
             data = self._load()

@@ -17,6 +17,11 @@
 {% endblock %}
 
 {% block content %}
+{# Version shown: the one its DOI names (#23), or the current one. The eval includes also use `files`. #}
+{% set version = version or dataset.current_version() %}
+{% set version_meta = version.ds_meta_data if version else dataset.ds_meta_data %}
+{% set files = version.files if version else dataset.files() %}
+{% set latest = dataset.latest_published_version() %}
 
 <div class="row mb-3">
 
@@ -36,12 +41,23 @@
         <div class="card">
             <div class="card-body">
                 <div class="d-flex align-items-center justify-content-between">
-                    <h1><b>{{ dataset.ds_meta_data.title }}</b></h1>
+                    <h1><b>{{ version_meta.title }}</b></h1>
                     <div>
                         <span class="badge bg-secondary">{{ dataset.get_cleaned_publication_type() }}</span>
                     </div>
                 </div>
                 <p class="text-secondary">{{ dataset.created_at.strftime('%B %d, %Y at %I:%M %p') }}</p>
+                {% if version %}
+                <p id="dataset_version">
+                    <span class="badge bg-info">Version {{ version.version_number }}</span>
+                    {% if latest and version.version_number < latest.version_number and latest.get_doi() %}
+                    <span class="text-secondary">
+                        There is a newer version:
+                        <a href="{{ url_for('dataset.subdomain_index', doi=latest.get_doi()) }}">version {{ latest.version_number }}</a>
+                    </span>
+                    {% endif %}
+                </p>
+                {% endif %}
 
                 <div class="row mb-4">
 
@@ -51,7 +67,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        <p class="card-text">{{ dataset.ds_meta_data.description }}</p>
+                        <p class="card-text">{{ version_meta.description }}</p>
                     </div>
 
                 </div>
@@ -77,7 +93,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        {% for author in dataset.ds_meta_data.authors %}
+                        {% for author in version_meta.authors %}
                         <p class="p-0 m-0">
                             {{ author.name }}
                             {% if author.affiliation %}
@@ -93,7 +109,7 @@
 
                 </div>
 
-                {% if dataset.ds_meta_data.publication_doi %}
+                {% if version_meta.publication_doi %}
                 <div class="row mb-2">
                     <div class="col-md-4 col-12">
                         <span class="text-secondary">
@@ -101,14 +117,14 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        <a href="{{ dataset.ds_meta_data.publication_doi }}">
-                            {{ dataset.ds_meta_data.publication_doi }}
+                        <a href="{{ version_meta.publication_doi }}">
+                            {{ version_meta.publication_doi }}
                         </a>
                     </div>
                 </div>
                 {% endif %}
 
-                {% set deposition_url = dataset.get_zenodo_url() %}
+                {% set deposition_url = version.get_zenodo_url() if version else dataset.get_zenodo_url() %}
                 {% if deposition_url %}
                 <div class="row mb-2">
 
@@ -126,7 +142,7 @@
 
                 </div>
                 {% endif %}
-                {% if dataset.ds_meta_data.tags %}
+                {% if version_meta.tags %}
                 <div class="row mb-2">
 
                     <div class="col-md-4 col-12">
@@ -135,7 +151,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        {% for tag in dataset.ds_meta_data.tags.split(',') %}
+                        {% for tag in version_meta.tags.split(',') %}
                         <span class="badge bg-secondary">{{ tag.strip() }}</span>
                         {% endfor %}
                     </div>
@@ -147,11 +163,12 @@
 
             </div>
 
-            {% if dataset.ds_meta_data.dataset_doi %}
+            {% set doi_url = version.get_uvlhub_doi() if version else dataset.get_uvlhub_doi() %}
+            {% if doi_url %}
             <div class="card-body" style="padding-top: 0px">
 
                 <div id="dataset_doi_uvlhub" style="display: none">
-                    {{ dataset.get_uvlhub_doi() }}
+                    {{ doi_url }}
                 </div>
 
                 <button type="button" class="btn doi_button btn-sm" onclick="copyText('dataset_doi_uvlhub')">
@@ -160,14 +177,32 @@
                         <b>DOI</b>
                     </span>
                     <span class="doi_text">
-                        {{ dataset.get_uvlhub_doi() }}
+                        {{ doi_url }}
                     </span>
                 </button>
                 
                 <div id="dataset_doi_uvlhub" style="display: none">
-                    {{ dataset.get_uvlhub_doi() }}
+                    {{ doi_url }}
                 </div>
-                
+
+                {% set concept_url = dataset.get_concept_uvlhub_doi() %}
+                {% if concept_url and concept_url != doi_url %}
+                <div id="dataset_concept_doi_uvlhub" style="display: none">
+                    {{ concept_url }}
+                </div>
+
+                <button type="button" class="btn doi_button btn-sm" onclick="copyText('dataset_concept_doi_uvlhub')"
+                    title="Cites all versions and always opens the latest one">
+                    <span class="button_doi_id">
+                        <i data-feather="clipboard" class="center-button-icon" style="cursor: pointer"></i>
+                        <b>All versions</b>
+                    </span>
+                    <span class="doi_text">
+                        {{ concept_url }}
+                    </span>
+                </button>
+                {% endif %}
+
             </div>
             {% endif %}
 
@@ -236,7 +271,7 @@
                 <div class="row">
                     <div class="col-12 d-flex justify-content-between align-items-center">
                         <h4 style="margin-bottom: 0px">UVL models</h4>
-                        <h4 style="margin-bottom: 0px;"><span class="badge bg-dark">{{ dataset.get_files_count() }}</span></h4>
+                        <h4 style="margin-bottom: 0px;"><span class="badge bg-dark">{{ files|length }}</span></h4>
                     </div>
                 </div>
                 
@@ -244,8 +279,7 @@
             </div>
             
 
-            {% for feature_model in dataset.feature_models %}
-                {% for file in feature_model.files %}
+            {% for file in files %}
                     <div class="list-group-item">
                         
                         <div class="row">
@@ -271,6 +305,7 @@
                                     <i data-feather="eye"></i> View
                                 </button>
 
+                                {% if file.is_uvl() %}
                                 <div class="btn-group" role="group">
                                     <button id="btnGroupDrop{{ file.id }}" type="button" class="btn btn-outline-primary btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" style=" border-radius: 5px;">
                                         <i data-feather="check"></i> Check
@@ -312,21 +347,27 @@
                                         </li>
                                     </ul>
                                 </div>
-                                
-                                
+                                {% else %}
+                                <a href="{{ url_for('hubfile.download_file', file_id=file.id) }}" class="btn btn-primary btn-sm" style="border-radius: 5px;">
+                                    <i data-feather="download"></i> Download
+                                </a>
+                                {% endif %}
 
                             </div>
                         </div>
                     </div>
-                {% endfor %}
             {% endfor %}
         </div>
         {% endif %}
         
     
+        {% if version and version != dataset.current_version() %}
+        <a href="{{ url_for('dataset.download_version', dataset_id=dataset.id, version_number=version.version_number) }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
+        {% else %}
         <a href="/dataset/download/{{ dataset.id }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
+        {% endif %}
             <i data-feather="download" class="center-button-icon"></i>
-            Download all ({{ dataset.get_file_total_size_for_human() }})
+            Download all ({{ version.get_file_total_size_for_human() if version else dataset.get_file_total_size_for_human() }})
         </a>
     </div>
     
