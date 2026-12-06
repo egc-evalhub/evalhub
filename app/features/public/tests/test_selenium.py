@@ -18,16 +18,27 @@ from tests.selenium_support import close_driver, get_host_for_selenium_testing, 
 
 pytestmark = pytest.mark.e2e
 
-# Seeded development data. The landing page counters are derived from it.
-SEEDED_DATASET_TITLES = {
+# Seeded development data. The landing page counters are derived from it:
+# four UVL samples and the five EvalHub evaluation datasets of the seeders of #11.
+SEEDED_UVL_TITLES = {
     "Sample dataset 1",
     "Sample dataset 2",
     "Sample dataset 3",
     "Sample dataset 4",
 }
-SEEDED_DATASET_COUNT = 4
+SEEDED_EVAL_TITLES = {
+    "Spanish Geography and History QA",
+    "Product Review Sentiment (Spanish and English)",
+    "English to Spanish Translation",
+    "Spanish Short News Summarization",
+    "Science Multiple Choice",
+}
+SEEDED_DATASET_COUNT = len(SEEDED_UVL_TITLES | SEEDED_EVAL_TITLES)
+SEEDED_EVAL_DATASET_COUNT = len(SEEDED_EVAL_TITLES)
 SEEDED_FEATURE_MODEL_COUNT = 12
 LATEST_DATASETS_SHOWN = 5
+# The evaluation datasets are seeded after the UVL samples, so they are the five newest.
+LATEST_SEEDED_TITLES = SEEDED_EVAL_TITLES
 
 # The statistics card carries no id, so anchor on its heading instead of on a
 # deep CSS path.
@@ -79,6 +90,7 @@ def test_landing_page_reports_the_seeded_dataset_and_feature_model_counts():
         driver.get(f"{host}/")
 
         assert read_statistic(driver, "datasets") == SEEDED_DATASET_COUNT
+        assert read_statistic(driver, "evaluation datasets") == SEEDED_EVAL_DATASET_COUNT
         assert read_statistic(driver, "feature models") == SEEDED_FEATURE_MODEL_COUNT
     finally:
         close_driver(driver)
@@ -117,7 +129,7 @@ def test_landing_page_lists_the_latest_datasets_with_links_to_their_doi():
         assert len(links) == expected_cards
 
         titles = {link.text.strip() for link in links}
-        assert titles == SEEDED_DATASET_TITLES
+        assert titles == LATEST_SEEDED_TITLES
 
         for link in links:
             assert re.search(r"/doi/10\.\d+/\S+$", link.get_attribute("href"))

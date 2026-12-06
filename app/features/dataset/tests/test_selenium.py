@@ -22,10 +22,22 @@ pytestmark = pytest.mark.e2e
 
 PASSWORD = "1234"
 
-# Seeded development data: each user owns two synchronized datasets.
-DATASETS_BY_OWNER = {
+# Seeded development data: each user owns two synchronized UVL datasets, plus
+# the EvalHub evaluation datasets that the seeders of #11 share between them.
+UVL_DATASETS_BY_OWNER = {
     "user1@example.com": {"Sample dataset 1", "Sample dataset 3"},
     "user2@example.com": {"Sample dataset 2", "Sample dataset 4"},
+}
+EVAL_DATASETS_BY_OWNER = {
+    "user1@example.com": {
+        "Spanish Geography and History QA",
+        "English to Spanish Translation",
+        "Science Multiple Choice",
+    },
+    "user2@example.com": {"Product Review Sentiment (Spanish and English)", "Spanish Short News Summarization"},
+}
+DATASETS_BY_OWNER = {
+    email: UVL_DATASETS_BY_OWNER[email] | EVAL_DATASETS_BY_OWNER[email] for email in UVL_DATASETS_BY_OWNER
 }
 ALL_SEEDED_TITLES = set().union(*DATASETS_BY_OWNER.values())
 
