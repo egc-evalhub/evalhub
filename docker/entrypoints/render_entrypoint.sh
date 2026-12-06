@@ -57,6 +57,16 @@ else
     flask db upgrade
 fi
 
-# Start the application using Gunicorn, binding it to port 80
-# Set the logging level to info and the timeout to 3600 seconds
-exec gunicorn --bind 0.0.0.0:80 app:app --log-level info --timeout 3600
+# Fakenodo is exposed by this same Flask application. EvalHub therefore makes
+# an HTTP request back to the service while the original upload request is
+# still running. A single synchronous Gunicorn worker cannot serve that nested
+# request and waits until the Zenodo client times out. Keep one process to fit
+# Render's memory limits, but give it enough threads to serve the internal API.
+exec gunicorn \
+    --bind 0.0.0.0:80 \
+    --workers 1 \
+    --threads 4 \
+    --worker-class gthread \
+    app:app \
+    --log-level info \
+    --timeout 3600
