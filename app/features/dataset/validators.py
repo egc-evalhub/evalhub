@@ -16,6 +16,13 @@ def _field_type_error(record: dict, field: str) -> str | None:
             return "field 'id' must be a string or integer"
         return None
 
+    if field == "expected_output":
+        if isinstance(value, str):
+            return None
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return None
+        return "field 'expected_output' must be a string or list of strings"
+
     if not isinstance(value, str):
         return f"field '{field}' must be a string"
     return None
