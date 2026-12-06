@@ -36,7 +36,13 @@ class FlamapyBehavior(TaskSet):
             print("Dataset API listing did not return JSON")
             return
 
-        file_ids = [file["file_id"] for item in items for file in item.get("files", []) if file.get("file_id")]
+        # Only UVL files: the JSONL files of the EvalHub datasets (#11) are not feature models.
+        file_ids = [
+            file["file_id"]
+            for item in items
+            for file in item.get("files", [])
+            if file.get("file_id") and file.get("file_name", "").endswith(".uvl")
+        ]
         if file_ids:
             self.file_ids = file_ids
 
