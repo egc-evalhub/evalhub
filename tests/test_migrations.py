@@ -1,12 +1,24 @@
 import os
+from io import BytesIO
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
+from werkzeug.datastructures import FileStorage
 
 from app import db
+from app.features.auth.models import User
+from app.features.dataset.models import DataSet
+from app.features.dataset.services import (
+    DataSetVersionService,
+    DOIResolutionService,
+    DraftFileService,
+    DraftVersionError,
+    VersionPublicationService,
+)
+from app.features.dataset.tests.test_version_publication import FakeRemote
 
 pytestmark = pytest.mark.repository
 
@@ -216,3 +228,43 @@ def test_downgrade_004_and_upgrade_again(test_app, migrated_database):
     upgrade(directory=MIGRATIONS_DIR, revision="004")
 
     assert _current_revision() == "004"
+
+
+def test_a_migrated_dataset_goes_through_the_major_version_workflow(test_app, migrated_database, monkeypatch, tmp_path):
+    """A dataset uploaded before versioning existed becomes v1 and can get a v2 like any other (#24)."""
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    examples = os.path.join(os.path.dirname(MIGRATIONS_DIR), "app", "features", "dataset", "uvl_examples")
+    upgrade(directory=MIGRATIONS_DIR, revision="001")
+    _insert_uvlhub_data()
+    _sql("UPDATE ds_meta_data SET dataset_doi = '10.1234/ds1', deposition_id = 100 WHERE id = 1")
+    folder = tmp_path / "uploads" / "user_1" / "dataset_1"
+    folder.mkdir(parents=True)
+    for number in (1, 2):
+        with open(os.path.join(examples, f"file{number}.uvl"), "rb") as source:
+            (folder / f"file{number}.uvl").write_bytes(source.read())
+    v1_bytes = (folder / "file1.uvl").read_bytes()
+
+    upgrade(directory=MIGRATIONS_DIR)
+
+    owner = db.session.get(User, 1)
+    dataset = db.session.get(DataSet, 1)
+    (v1,) = dataset.versions
+    assert (v1.version_number, v1.is_published(), v1.get_doi()) == (1, True, "10.1234/ds1")
+
+    DataSetVersionService().create_draft(dataset, owner, base_version_number=1)
+    with open(os.path.join(examples, "file3.uvl"), "rb") as source:
+        DraftFileService().add_file(dataset, owner, 2, FileStorage(stream=BytesIO(source.read()), filename="new.uvl"))
+    v2 = VersionPublicationService(remote=FakeRemote()).publish(dataset, owner, 2)
+
+    assert (v2.version_number, v2.version_doi) == (2, "10.5281/zenodo.101")
+    assert sorted(file.name for file in v2.files) == ["file1.uvl", "file2.uvl", "new.uvl"]
+    # The migrated dataset had no concept DOI: it gets the one of Zenodo with its first new version.
+    assert dataset.concept_doi == "10.5281/zenodo.99"
+    resolver = DOIResolutionService()
+    assert resolver.resolve("10.1234/ds1").version.version_number == 1
+    assert resolver.resolve(dataset.concept_doi).version.version_number == 2
+    assert (folder / "file1.uvl").read_bytes() == v1_bytes
+
+    # Dataset 2 was never published, so after the migration its v1 is a draft and no version starts from it.
+    with pytest.raises(DraftVersionError, match="no published version"):
+        DataSetVersionService().create_draft(db.session.get(DataSet, 2), owner, base_version_number=1)
