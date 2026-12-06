@@ -192,3 +192,62 @@ def test_an_unknown_doi_answers_with_the_not_found_page():
         assert "Page Not Found" in driver.find_element(By.CSS_SELECTOR, "p.lead").text
     finally:
         close_driver(driver)
+
+
+# Seeded EvalHub dataset with two published versions (#11): version 2 replaced its JSONL file.
+VERSIONED_CONCEPT_DOI = "10.1234/eval-english-spanish-translation"
+VERSIONED_TITLE = "English to Spanish Translation"
+VERSION_BADGE = (By.CSS_SELECTOR, "#dataset_version .badge")
+
+
+def test_the_concept_doi_opens_the_latest_version_of_a_dataset():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(f"{host}/doi/{VERSIONED_CONCEPT_DOI}/")
+
+        badge = WebDriverWait(driver, 15).until(EC.presence_of_element_located(VERSION_BADGE))
+        assert badge.text.strip() == "Version 2"
+        assert driver.current_url.rstrip("/").endswith(f"{VERSIONED_CONCEPT_DOI}.v2")
+        assert driver.find_element(By.CSS_SELECTOR, "h1 b").text.strip() == VERSIONED_TITLE
+        assert "There is a newer version" not in driver.find_element(By.ID, "dataset_version").text
+
+        # Both DOIs are offered: the one of this version and the one of all versions.
+        buttons = driver.find_element(By.TAG_NAME, "body").text
+        assert f"{VERSIONED_CONCEPT_DOI}.v2" in buttons
+        assert "All versions" in buttons
+    finally:
+        close_driver(driver)
+
+
+def test_a_previous_version_links_to_the_latest_one():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(f"{host}/doi/{VERSIONED_CONCEPT_DOI}.v1/")
+
+        badge = WebDriverWait(driver, 15).until(EC.presence_of_element_located(VERSION_BADGE))
+        assert badge.text.strip() == "Version 1"
+        notice = driver.find_element(By.ID, "dataset_version")
+        assert "There is a newer version" in notice.text
+
+        notice.find_element(By.LINK_TEXT, "version 2").click()
+
+        WebDriverWait(driver, 15).until(EC.url_contains(f"{VERSIONED_CONCEPT_DOI}.v2"))
+        assert driver.find_element(*VERSION_BADGE).text.strip() == "Version 2"
+    finally:
+        close_driver(driver)
+
+
+def test_each_version_downloads_its_own_zip_from_the_browser():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        driver.get(f"{host}/doi/{VERSIONED_CONCEPT_DOI}.v1/")
+        WebDriverWait(driver, 15).until(EC.presence_of_element_located(VERSION_BADGE))
+
+        # The page of v1 offers the zip of v1, not the one of the current version.
+        download = driver.find_element(By.CSS_SELECTOR, 'a.btn[href*="/versions/1/download"]')
+        assert "Download" in download.text
+    finally:
+        close_driver(driver)

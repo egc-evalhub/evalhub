@@ -12,6 +12,9 @@ SEEDED_PASSWORD = "1234"
 FALLBACK_DATASET_IDS = [1]
 FALLBACK_DOIS = ["10.1234/dataset1"]
 
+# Seeded EvalHub dataset with two published versions (#11): its concept DOI redirects to version 2.
+VERSIONED_CONCEPT_DOI = "10.1234/eval-english-spanish-translation"
+
 
 class DatasetBehavior(TaskSet):
     """Browsing traffic over the dataset feature.
@@ -111,6 +114,29 @@ class DatasetBehavior(TaskSet):
         response = self.client.get(f"/dataset/download/{dataset_id}", name="/dataset/download/[id]")
         if response.status_code != 200:
             print(f"Dataset download failed: {response.status_code}")
+
+    @task(2)
+    def open_latest_version_by_concept_doi(self):
+        """The concept DOI redirects to the DOI of the latest version (#23), and requests follows it."""
+        response = self.client.get(f"/doi/{VERSIONED_CONCEPT_DOI}/", name="/doi/[concept doi]/")
+        if response.status_code != 200 or not response.history:
+            print(f"Concept DOI did not redirect to the latest version: {response.status_code}")
+
+    @task(2)
+    def read_first_version(self):
+        dataset_id = random.choice(self.dataset_ids)
+        response = self.client.get(f"/dataset/{dataset_id}/versions/1", name="/dataset/[id]/versions/[n]")
+        if response.status_code != 200:
+            print(f"Version metadata failed: {response.status_code}")
+
+    @task(1)
+    def download_first_version(self):
+        dataset_id = random.choice(self.dataset_ids)
+        response = self.client.get(
+            f"/dataset/{dataset_id}/versions/1/download", name="/dataset/[id]/versions/[n]/download"
+        )
+        if response.status_code != 200:
+            print(f"Version download failed: {response.status_code}")
 
 
 class DatasetUser(HttpUser):
