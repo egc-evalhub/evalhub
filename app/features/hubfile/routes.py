@@ -1,6 +1,6 @@
 import uuid
 
-from flask import jsonify, make_response, request, send_from_directory
+from flask import abort, jsonify, make_response, request, send_from_directory
 from flask_login import current_user
 
 from app.features.hubfile import hubfile_bp
@@ -15,9 +15,16 @@ hubfile_download_record_service = HubfileDownloadRecordService()
 hubfile_view_record_service = HubfileViewRecordService()
 
 
+def _visible_or_404(file_id):
+    hubfile = hubfile_service.get_or_404(file_id)
+    if not hubfile_service.is_visible_to(hubfile, current_user):
+        abort(404)
+    return hubfile
+
+
 @hubfile_bp.route("/file/download/<int:file_id>", methods=["GET"])
 def download_file(file_id):
-    hubfile = hubfile_service.get_or_404(file_id)
+    hubfile = _visible_or_404(file_id)
     directory = hubfile_service.directory_for(hubfile)
 
     cookie = request.cookies.get("file_download_cookie") or str(uuid.uuid4())
@@ -30,7 +37,7 @@ def download_file(file_id):
 
 @hubfile_bp.route("/file/view/<int:file_id>", methods=["GET"])
 def view_file(file_id):
-    hubfile = hubfile_service.get_or_404(file_id)
+    hubfile = _visible_or_404(file_id)
     try:
         content = hubfile_service.read_text(hubfile)
     except Exception as e:

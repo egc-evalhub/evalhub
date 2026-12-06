@@ -33,6 +33,14 @@ class HubfileService(BaseService):
         hubfile_dataset = self.get_dataset_by_hubfile(hubfile)
         return os.path.join(self.storage_dir(hubfile_user.id, hubfile_dataset.id, hubfile.stored_version), hubfile.name)
 
+    def is_visible_to(self, hubfile: Hubfile, user) -> bool:
+        version = hubfile.data_set_version
+        if version is None or version.version_number == 1 or version.is_public():
+            return True
+        return (
+            bool(getattr(user, "is_authenticated", False)) and user.id == self.get_dataset_by_hubfile(hubfile).user_id
+        )
+
     @staticmethod
     def storage_dir(user_id: int, dataset_id: int, stored_version: int | None = None) -> str:
         """Folder of a dataset's files: ``dataset_Y`` for v1 files, ``dataset_Y/vN`` for files added in draft vN."""

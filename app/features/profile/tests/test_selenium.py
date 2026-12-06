@@ -31,16 +31,39 @@ USER_ONE = {
     "name": "John",
     "surname": "Doe",
     "affiliation": "Some University",
-    "datasets": {"Sample dataset 1": "10.1234/dataset1", "Sample dataset 3": "10.1234/dataset3"},
-    "foreign_datasets": ["Sample dataset 2", "Sample dataset 4"],
+    # The UVL samples and the evaluation datasets of the seeders of #11, each with the DOI of its dataset.
+    "datasets": {
+        "Sample dataset 1": "10.1234/dataset1",
+        "Sample dataset 3": "10.1234/dataset3",
+        "Spanish Geography and History QA": "10.1234/eval-spanish-geography-history-qa.v1",
+        "English to Spanish Translation": "10.1234/eval-english-spanish-translation.v1",
+        "Science Multiple Choice": "10.1234/eval-science-multiple-choice.v1",
+    },
+    "foreign_datasets": [
+        "Sample dataset 2",
+        "Sample dataset 4",
+        "Product Review Sentiment (Spanish and English)",
+        "Spanish Short News Summarization",
+    ],
 }
 USER_TWO = {
     "email": "user2@example.com",
     "name": "Jane",
     "surname": "Doe",
     "affiliation": "Some University",
-    "datasets": {"Sample dataset 2": "10.1234/dataset2", "Sample dataset 4": "10.1234/dataset4"},
-    "foreign_datasets": ["Sample dataset 1", "Sample dataset 3"],
+    "datasets": {
+        "Sample dataset 2": "10.1234/dataset2",
+        "Sample dataset 4": "10.1234/dataset4",
+        "Product Review Sentiment (Spanish and English)": "10.1234/eval-product-review-sentiment.v1",
+        "Spanish Short News Summarization": "10.1234/eval-spanish-news-summarization.v1",
+    },
+    "foreign_datasets": [
+        "Sample dataset 1",
+        "Sample dataset 3",
+        "Spanish Geography and History QA",
+        "English to Spanish Translation",
+        "Science Multiple Choice",
+    ],
 }
 
 
