@@ -272,7 +272,7 @@ class _FakeZenodo:
     """Stands in for ZenodoService; the class attributes script each scenario."""
 
     deposition = {"id": 4242, "conceptrecid": 1}
-    published = {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
+    published = {"submitted": True, "doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
     fail_upload = False
     uploaded = []
 
@@ -303,7 +303,11 @@ def upload_env(test_app, clean_database, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     _FakeZenodo.deposition = {"id": 4242, "conceptrecid": 1}
-    _FakeZenodo.published = {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
+    _FakeZenodo.published = {
+        "submitted": True,
+        "doi": "10.5281/zenodo.4242",
+        "conceptdoi": "10.5281/zenodo.1",
+    }
     _FakeZenodo.fail_upload = False
     _FakeZenodo.uploaded = []
     monkeypatch.setattr("app.features.zenodo.services.ZenodoService", _FakeZenodo)

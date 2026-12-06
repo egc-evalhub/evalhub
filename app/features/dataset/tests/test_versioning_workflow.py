@@ -152,15 +152,16 @@ def _publish_v3(client, dataset_id):
     return response.get_json()["version"]
 
 
-class _ErrorResponse:
-    """What ZenodoService gets when Fakenodo answers with an HTTP error."""
+class _InjectedResponse:
+    """A controlled Fakenodo response used to exercise invalid contracts."""
 
-    def __init__(self, status_code):
+    def __init__(self, status_code, payload):
         self.status_code = status_code
-        self.text = f"Fakenodo answered {status_code}"
+        self.payload = payload
+        self.text = str(payload)
 
     def json(self):
-        return {"message": self.text}
+        return self.payload
 
 
 class _Fakenodo(_FakenodoRequests):
@@ -174,7 +175,8 @@ class _Fakenodo(_FakenodoRequests):
     def fail_once(self, method, path_end, error):
         """The next ``method`` request whose path ends with ``path_end`` fails with ``error``.
 
-        ``error`` is an exception to raise (a timeout, a connection error) or an HTTP status code.
+        ``error`` is an exception to raise, an HTTP status code or a complete
+        injected response (for example, a 201 response missing its identifier).
         """
         self._failure = (method, path_end, error)
 
@@ -186,8 +188,10 @@ class _Fakenodo(_FakenodoRequests):
         if failure_method != method or not urlsplit(url).path.endswith(path_end):
             return None
         self._failure = None
+        if isinstance(error, _InjectedResponse):
+            return error
         if isinstance(error, int):
-            return _ErrorResponse(error)
+            return _InjectedResponse(error, {"message": f"Fakenodo answered {error}"})
         raise error
 
     def get(self, url, **kwargs):
@@ -495,10 +499,18 @@ def test_the_workflow_rejects_steps_out_of_order(workflow):
     "method, path_end, error",
     [
         ("POST", "/actions/newversion", requests.Timeout("Fakenodo took too long")),
+        ("POST", "/actions/newversion", _InjectedResponse(201, {})),
         ("POST", "/files", 500),
         ("POST", "/actions/publish", requests.ConnectionError("Fakenodo is down")),
+        ("POST", "/actions/publish", _InjectedResponse(202, {})),
     ],
-    ids=["timeout-creating-the-new-version", "error-uploading-a-file", "down-when-publishing"],
+    ids=[
+        "timeout-creating-the-new-version",
+        "missing-id-creating-the-new-version",
+        "error-uploading-a-file",
+        "down-when-publishing",
+        "missing-doi-when-publishing",
+    ],
 )
 def test_a_publication_that_fails_in_fakenodo_can_be_retried(workflow, method, path_end, error):
     client, fakenodo, _root = workflow
@@ -523,8 +535,18 @@ def test_a_publication_that_fails_in_fakenodo_can_be_retried(workflow, method, p
 
 @pytest.mark.parametrize(
     "method, path_end, error",
-    [("POST", "/depositions", requests.Timeout("Fakenodo took too long")), ("POST", "/actions/publish", 500)],
-    ids=["timeout-creating-the-deposition", "error-publishing"],
+    [
+        ("POST", "/depositions", requests.Timeout("Fakenodo took too long")),
+        ("POST", "/depositions", _InjectedResponse(201, {})),
+        ("POST", "/actions/publish", 500),
+        ("POST", "/actions/publish", _InjectedResponse(202, {})),
+    ],
+    ids=[
+        "timeout-creating-the-deposition",
+        "missing-id-creating-the-deposition",
+        "error-publishing",
+        "missing-doi-after-publishing",
+    ],
 )
 def test_an_upload_that_fails_in_fakenodo_leaves_no_version_to_start_from(workflow, method, path_end, error):
     client, fakenodo, _root = workflow

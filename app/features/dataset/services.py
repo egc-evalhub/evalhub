@@ -396,6 +396,8 @@ class DataSetService(BaseService):
 
             published = zenodo.publish_deposition(deposition_id) or {}
             remote_deposition = zenodo.get_deposition(deposition_id)
+            if not remote_deposition.get("submitted"):
+                raise Exception("the remote deposition was not published")
             deposition_doi = remote_deposition.get("doi") or published.get("doi")
             concept_doi = remote_deposition.get("conceptdoi") or published.get("conceptdoi")
             if not deposition_doi:
@@ -872,6 +874,8 @@ class VersionPublicationService(BaseService):
             # Fakenodo answers the publication without the concept DOI: read both DOIs from the deposition.
             deposition = remote.get_deposition(deposition_id)
 
+        if not deposition.get("submitted"):
+            raise Exception(f"deposition {deposition_id} was not published")
         doi = deposition.get("doi")
         if not doi:
             raise Exception(f"deposition {deposition_id} was published without a DOI")
