@@ -343,6 +343,8 @@
                                         <i data-feather="file"></i> {{ file.name }}
                                         <br>
                                         <small class="text-muted">({{ file.get_formatted_size() }})</small>
+                                        <br>
+                                        <small class="text-muted file-checksum">Checksum: {{ file.checksum }}</small>
                                     </div>
                                     <div class="col-2">
                                         <div id="check_{{ file.id }}">
@@ -414,7 +416,7 @@
         {% endif %}
         
     
-        {% if version and version != dataset.current_version() %}
+        {% if version %}
         <a href="{{ url_for('dataset.download_version', dataset_id=dataset.id, version_number=version.version_number) }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
         {% else %}
         <a href="/dataset/download/{{ dataset.id }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
