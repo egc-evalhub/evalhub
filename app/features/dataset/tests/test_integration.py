@@ -342,7 +342,11 @@ class _FakeZenodo:
         return {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
 
     def get_deposition(self, deposition_id):
-        return {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
+        return {
+            "submitted": True,
+            "doi": "10.5281/zenodo.4242",
+            "conceptdoi": "10.5281/zenodo.1",
+        }
 
 
 def test_a_dataset_can_be_uploaded_end_to_end_over_http(test_client, monkeypatch, tmp_path):
