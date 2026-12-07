@@ -170,6 +170,16 @@ def get_version(dataset_id, version_number):
     return jsonify({"version": version.to_detail_dict()})
 
 
+@dataset_bp.route("/dataset/<int:dataset_id>/versions/<int:version_number>/view", methods=["GET"])
+def view_version(dataset_id, version_number):
+    dataset = dataset_service.get_or_404(dataset_id)
+    try:
+        version = version_service.get_visible(dataset, current_user, version_number)
+    except DraftVersionError as exc:
+        abort(exc.code)
+    return _render_dataset(dataset, version)
+
+
 @dataset_bp.route("/dataset/<int:dataset_id>/versions", methods=["GET"])
 def get_version_history(dataset_id):
     dataset = dataset_service.get_or_404(dataset_id)
