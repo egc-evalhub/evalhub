@@ -86,6 +86,30 @@
                         {{ version.changelog or ('Initial publication' if version.version_number == 1 else 'No change description provided.') }}
                     </div>
                 </div>
+
+                <nav id="version_navigation" class="d-flex justify-content-between align-items-center mb-4"
+                     aria-label="Dataset version navigation">
+                    <div>
+                        {% if previous_version %}
+                        <a id="previous_version_link" class="btn btn-outline-primary btn-sm"
+                           href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=previous_version.version_number) }}">
+                            <i data-feather="arrow-left"></i> Previous version ({{ previous_version.version_number }})
+                        </a>
+                        {% endif %}
+                    </div>
+                    <a id="return_to_version_history" class="btn btn-outline-secondary btn-sm"
+                       href="{{ url_for('dataset.get_version_history', dataset_id=dataset.id) }}">
+                        Version history
+                    </a>
+                    <div>
+                        {% if next_version %}
+                        <a id="next_version_link" class="btn btn-outline-primary btn-sm"
+                           href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=next_version.version_number) }}">
+                            Next version ({{ next_version.version_number }}) <i data-feather="arrow-right"></i>
+                        </a>
+                        {% endif %}
+                    </div>
+                </nav>
                 {% endif %}
 
                 <div class="row mb-4">

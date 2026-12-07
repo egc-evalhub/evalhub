@@ -582,6 +582,19 @@ class DataSetVersionService(BaseService):
             ],
         }
 
+    def get_navigation(self, dataset: DataSet, version: Optional[DataSetVersion]):
+        """Return the adjacent published versions as ``(previous, next)``."""
+        if version is None or not version.is_published():
+            return None, None
+
+        published = sorted(self.repository.get_published(dataset.id), key=lambda item: item.version_number)
+        for index, candidate in enumerate(published):
+            if candidate.id == version.id:
+                previous = published[index - 1] if index > 0 else None
+                next_version = published[index + 1] if index + 1 < len(published) else None
+                return previous, next_version
+        return None, None
+
     def mark_published(self, version: DataSetVersion, doi: str, concept_doi: Optional[str] = None) -> None:
         """Mark ``version`` as published with ``doi``. It becomes the latest version of its dataset."""
         version.state = DataSetVersionState.PUBLISHED

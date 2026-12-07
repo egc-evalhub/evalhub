@@ -68,12 +68,10 @@
             <div class="col-md-9">{{ version.changelog }}</div>
         </div>
 
-        {% if version.version_doi %}
-        <a href="{{ url_for('dataset.subdomain_index', doi=version.version_doi) }}"
-           class="btn btn-primary btn-sm">
+        <a href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=version.version_number) }}"
+           class="btn btn-primary btn-sm version-detail-link">
             <i data-feather="eye"></i> Open version
         </a>
-        {% endif %}
     </div>
 </div>
 {% else %}

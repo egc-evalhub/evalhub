@@ -47,8 +47,15 @@ def _render_dataset(dataset, version=None):
     version = version or dataset.current_version()
     previews = dataset_service.get_eval_previews(dataset, version) if dataset.is_eval() else {}
     stats = dataset_service.get_eval_stats(dataset, version) if dataset.is_eval() else None
+    previous_version, next_version = version_service.get_navigation(dataset, version)
     return render_template(
-        "dataset/view_dataset.html", dataset=dataset, version=version, previews=previews, stats=stats
+        "dataset/view_dataset.html",
+        dataset=dataset,
+        version=version,
+        previews=previews,
+        stats=stats,
+        previous_version=previous_version,
+        next_version=next_version,
     )
 
 
