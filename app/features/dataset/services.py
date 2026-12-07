@@ -554,6 +554,34 @@ class DataSetVersionService(BaseService):
             raise DraftVersionError(f"The dataset has no version {version_number}.", code=404)
         return version
 
+    def get_history(self, dataset: DataSet) -> dict:
+        """Build the public major-version history consumed by the history interface.
+
+        Entries are ordered from newest to oldest. Drafts are deliberately excluded,
+        including for the owner, because they have neither a publication date nor a
+        version DOI and are not part of the published history.
+        """
+        published = self.repository.get_published(dataset.id)
+        latest = published[0] if published else None
+
+        return {
+            "dataset_id": dataset.id,
+            "concept_doi": dataset.concept_doi,
+            "latest_version_number": latest.version_number if latest else None,
+            "versions": [
+                {
+                    "id": version.id,
+                    "version_number": version.version_number,
+                    "published_at": version.published_at or version.created_at,
+                    "version_doi": version.get_doi(),
+                    "changelog": version.changelog
+                    or ("Initial publication" if version.version_number == 1 else "No change description provided."),
+                    "is_latest": version.id == latest.id,
+                }
+                for version in published
+            ],
+        }
+
     def mark_published(self, version: DataSetVersion, doi: str, concept_doi: Optional[str] = None) -> None:
         """Mark ``version`` as published with ``doi``. It becomes the latest version of its dataset."""
         version.state = DataSetVersionState.PUBLISHED
