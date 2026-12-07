@@ -43,7 +43,7 @@ def test_existing_draft_is_linked_and_has_file_management_controls(test_client, 
 
     published_page = test_client.get(f"/doi/{DOI}/").get_data(as_text=True)
     assert 'id="continue_version_draft"' in published_page
-    assert f'/dataset/{dataset_id}/versions/2/view' in published_page
+    assert f"/dataset/{dataset_id}/versions/2/view" in published_page
     assert 'id="create_version_button"' not in published_page
 
     draft = test_client.get(f"/dataset/{dataset_id}/versions/2/view")
@@ -56,8 +56,8 @@ def test_existing_draft_is_linked_and_has_file_management_controls(test_client, 
     assert 'id="add_version_file_form"' in body
     assert "Manage version 2 draft" in body
     assert "More evaluation cases" in body
-    assert 'data-version-file-replace' in body
-    assert 'data-version-file-remove' in body
+    assert "data-version-file-replace" in body
+    assert "data-version-file-remove" in body
     assert f'data-managed-file="{draft_file_id}"' in body
 
 
