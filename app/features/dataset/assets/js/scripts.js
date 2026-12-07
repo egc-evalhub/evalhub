@@ -313,3 +313,149 @@ var currentId = 0;
             let orcidRegex = /^\d{4}-\d{4}-\d{4}-\d{4}$/;
             return orcidRegex.test(orcid);
         }
+
+
+        // ------------------------------------------------ Dataset versions
+
+        async function versionRequest(url, options = {}) {
+            const response = await fetch(url, options);
+            let data;
+            try {
+                data = await response.json();
+            } catch (_error) {
+                data = {message: 'The server returned an invalid response.'};
+            }
+            if (!response.ok) {
+                const error = new Error(data.message || 'The request could not be completed.');
+                error.details = data.errors || [];
+                throw error;
+            }
+            return data;
+        }
+
+        function versionErrorText(error) {
+            return [error.message].concat(error.details || []).join(' ');
+        }
+
+        function showVersionManagerMessage(message, type) {
+            const alert = document.getElementById('version_manager_message');
+            if (!alert) return;
+            alert.className = `alert alert-${type}`;
+            alert.textContent = message;
+        }
+
+        function setVersionButtonBusy(button, busy, busyText) {
+            if (!button) return;
+            if (busy) {
+                button.dataset.originalText = button.innerHTML;
+                button.textContent = busyText;
+                button.disabled = true;
+            } else {
+                button.innerHTML = button.dataset.originalText || button.innerHTML;
+                button.disabled = false;
+                feather.replace();
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const createForm = document.getElementById('create_version_form');
+            if (createForm) {
+                createForm.addEventListener('submit', async function (event) {
+                    event.preventDefault();
+                    const button = createForm.querySelector('button[type="submit"]');
+                    const errorBox = document.getElementById('create_version_error');
+                    errorBox.classList.add('d-none');
+                    setVersionButtonBusy(button, true, 'Creating draft...');
+                    try {
+                        const datasetId = createForm.dataset.datasetId;
+                        const data = await versionRequest(`/dataset/${datasetId}/versions/draft`, {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({
+                                base_version: Number(createForm.dataset.baseVersion),
+                                changelog: document.getElementById('version_changelog_input').value.trim()
+                            })
+                        });
+                        window.location.href = `/dataset/${datasetId}/versions/${data.version.version_number}/view`;
+                    } catch (error) {
+                        errorBox.textContent = versionErrorText(error);
+                        errorBox.classList.remove('d-none');
+                        setVersionButtonBusy(button, false);
+                    }
+                });
+            }
+
+            const manager = document.getElementById('version_manager');
+            if (!manager) return;
+            const datasetId = manager.dataset.datasetId;
+            const versionNumber = manager.dataset.versionNumber;
+            const filesUrl = `/dataset/${datasetId}/versions/${versionNumber}/files`;
+
+            const addForm = document.getElementById('add_version_file_form');
+            addForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                const button = addForm.querySelector('button[type="submit"]');
+                setVersionButtonBusy(button, true, 'Adding...');
+                try {
+                    const formData = new FormData(addForm);
+                    const data = await versionRequest(filesUrl, {method: 'POST', body: formData});
+                    showVersionManagerMessage(data.message, 'success');
+                    window.location.reload();
+                } catch (error) {
+                    showVersionManagerMessage(versionErrorText(error), 'danger');
+                    setVersionButtonBusy(button, false);
+                }
+            });
+
+            manager.querySelectorAll('[data-version-file-replace]').forEach(function (input) {
+                input.addEventListener('change', async function () {
+                    if (!input.files.length) return;
+                    const formData = new FormData();
+                    formData.append('file', input.files[0]);
+                    showVersionManagerMessage(`Replacing ${input.files[0].name}...`, 'info');
+                    try {
+                        const data = await versionRequest(`${filesUrl}/${input.dataset.fileId}/replace`, {
+                            method: 'POST',
+                            body: formData
+                        });
+                        showVersionManagerMessage(data.message, 'success');
+                        window.location.reload();
+                    } catch (error) {
+                        showVersionManagerMessage(versionErrorText(error), 'danger');
+                        input.value = '';
+                    }
+                });
+            });
+
+            manager.querySelectorAll('[data-version-file-remove]').forEach(function (button) {
+                button.addEventListener('click', async function () {
+                    if (!window.confirm(`Remove ${button.dataset.fileName} from this draft?`)) return;
+                    setVersionButtonBusy(button, true, 'Removing...');
+                    try {
+                        const data = await versionRequest(`${filesUrl}/${button.dataset.fileId}`, {method: 'DELETE'});
+                        showVersionManagerMessage(data.message, 'success');
+                        window.location.reload();
+                    } catch (error) {
+                        showVersionManagerMessage(versionErrorText(error), 'danger');
+                        setVersionButtonBusy(button, false);
+                    }
+                });
+            });
+
+            const publishButton = document.getElementById('publish_version_button');
+            publishButton.addEventListener('click', async function () {
+                if (!window.confirm(`Publish version ${versionNumber}? Its files cannot be changed afterwards.`)) return;
+                setVersionButtonBusy(publishButton, true, 'Publishing...');
+                try {
+                    const data = await versionRequest(
+                        `/dataset/${datasetId}/versions/${versionNumber}/publish`,
+                        {method: 'POST'}
+                    );
+                    showVersionManagerMessage(data.message, 'success');
+                    window.location.href = `/dataset/${datasetId}/versions/${versionNumber}/view`;
+                } catch (error) {
+                    showVersionManagerMessage(versionErrorText(error), 'danger');
+                    setVersionButtonBusy(publishButton, false);
+                }
+            });
+        });
