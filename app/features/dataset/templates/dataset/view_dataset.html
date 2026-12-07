@@ -50,18 +50,42 @@
                 {% if version %}
                 <p id="dataset_version">
                     <span class="badge bg-info">Version {{ version.version_number }}</span>
+                    {% if latest and version.id == latest.id %}
+                    <span id="latest_version_badge" class="badge bg-primary">Latest version</span>
+                    {% endif %}
                     <a id="version_history_link"
                        href="{{ url_for('dataset.get_version_history', dataset_id=dataset.id) }}"
                        class="btn btn-outline-secondary btn-sm ms-2">
                         <i data-feather="clock"></i> Version history
                     </a>
-                    {% if latest and version.version_number < latest.version_number and latest.get_doi() %}
-                    <span class="text-secondary">
-                        There is a newer version:
-                        <a href="{{ url_for('dataset.subdomain_index', doi=latest.get_doi()) }}">version {{ latest.version_number }}</a>
-                    </span>
-                    {% endif %}
                 </p>
+                {% if latest and version.version_number < latest.version_number %}
+                {% set latest_url = url_for('dataset.subdomain_index', doi=latest.get_doi()) if latest.get_doi() else url_for('dataset.view_version', dataset_id=dataset.id, version_number=latest.version_number) %}
+                <div id="outdated_version_warning" class="alert alert-warning" role="alert">
+                    You are viewing an older version of this dataset. There is a newer version:
+                    <a href="{{ latest_url }}"
+                       class="alert-link">Open latest version ({{ latest.version_number }})</a>.
+                </div>
+                {% endif %}
+                {% endif %}
+
+                {% if version %}
+                <div class="row mb-2">
+                    <div class="col-md-4 col-12 text-secondary">Published</div>
+                    <div class="col-md-8 col-12" id="version_published_at">
+                        {% set published_at = version.published_at or version.created_at %}
+                        <time datetime="{{ published_at.isoformat() }}">
+                            {{ published_at.strftime('%B %d, %Y at %H:%M') }}
+                        </time>
+                    </div>
+                </div>
+
+                <div class="row mb-4">
+                    <div class="col-md-4 col-12 text-secondary">Changes</div>
+                    <div class="col-md-8 col-12" id="version_changelog">
+                        {{ version.changelog or ('Initial publication' if version.version_number == 1 else 'No change description provided.') }}
+                    </div>
+                </div>
                 {% endif %}
 
                 <div class="row mb-4">
