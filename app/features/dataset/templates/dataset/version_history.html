@@ -1,0 +1,87 @@
+{% extends "base_template.html" %}
+
+{% block title %}Version history - {{ dataset_title }}{% endblock %}
+
+{% block content %}
+<div class="row mb-3">
+    <div class="col-12 d-flex justify-content-between align-items-start flex-wrap gap-2">
+        <div>
+            <h1 class="h3 mb-1">Version history</h1>
+            <p class="text-secondary mb-0">{{ dataset_title }}</p>
+        </div>
+        {% if history.versions and history.versions[0].version_doi %}
+        <a href="{{ url_for('dataset.subdomain_index', doi=history.versions[0].version_doi) }}"
+           class="btn btn-outline-primary btn-sm">
+            <i data-feather="arrow-left"></i> Back to dataset
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+{% if history.concept_doi %}
+<div class="card mb-3">
+    <div class="card-body">
+        <span class="text-secondary d-block">Concept DOI (all versions)</span>
+        <a href="{{ url_for('dataset.subdomain_index', doi=history.concept_doi) }}">
+            {{ history.concept_doi }}
+        </a>
+    </div>
+</div>
+{% endif %}
+
+{% for version in history.versions %}
+<div id="version-{{ version.version_number }}"
+     class="card mb-3{% if version.is_latest %} border-primary{% endif %}"
+     data-version-number="{{ version.version_number }}">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+            <h2 class="h5 mb-0">Version {{ version.version_number }}</h2>
+            {% if version.is_latest %}
+            <span class="badge bg-primary">Latest version</span>
+            {% endif %}
+        </div>
+
+        <div class="row mb-2">
+            <div class="col-md-3 text-secondary">Published</div>
+            <div class="col-md-9">
+                <time datetime="{{ version.published_at.isoformat() }}">
+                    {{ version.published_at.strftime('%B %d, %Y at %H:%M') }}
+                </time>
+            </div>
+        </div>
+
+        <div class="row mb-2">
+            <div class="col-md-3 text-secondary">Version DOI</div>
+            <div class="col-md-9">
+                {% if version.version_doi %}
+                <a href="{{ url_for('dataset.subdomain_index', doi=version.version_doi) }}">
+                    {{ version.version_doi }}
+                </a>
+                {% else %}
+                <span class="text-muted">Not available</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="row mb-3">
+            <div class="col-md-3 text-secondary">Changes</div>
+            <div class="col-md-9">{{ version.changelog }}</div>
+        </div>
+
+        {% if version.version_doi %}
+        <a href="{{ url_for('dataset.subdomain_index', doi=version.version_doi) }}"
+           class="btn btn-primary btn-sm">
+            <i data-feather="eye"></i> Open version
+        </a>
+        {% endif %}
+    </div>
+</div>
+{% else %}
+<div class="card">
+    <div class="card-body">
+        <h2 class="h5">No published versions yet</h2>
+        <p class="text-secondary mb-0">This dataset does not have a public version history.</p>
+    </div>
+</div>
+{% endfor %}
+{% endblock %}

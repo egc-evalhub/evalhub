@@ -170,6 +170,24 @@ def get_version(dataset_id, version_number):
     return jsonify({"version": version.to_detail_dict()})
 
 
+@dataset_bp.route("/dataset/<int:dataset_id>/versions", methods=["GET"])
+def get_version_history(dataset_id):
+    dataset = dataset_service.get_or_404(dataset_id)
+    history = version_service.get_history(dataset)
+    is_owner = current_user.is_authenticated and current_user.id == dataset.user_id
+    if not history["versions"] and not is_owner:
+        abort(404)
+
+    latest = dataset.latest_published_version()
+    dataset_title = latest.ds_meta_data.title if latest else dataset.name()
+    return render_template(
+        "dataset/version_history.html",
+        dataset=dataset,
+        dataset_title=dataset_title,
+        history=history,
+    )
+
+
 @dataset_bp.route("/dataset/<int:dataset_id>/versions/<int:version_number>/download", methods=["GET"])
 def download_version(dataset_id, version_number):
     dataset = dataset_service.get_or_404(dataset_id)

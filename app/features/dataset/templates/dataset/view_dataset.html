@@ -50,6 +50,11 @@
                 {% if version %}
                 <p id="dataset_version">
                     <span class="badge bg-info">Version {{ version.version_number }}</span>
+                    <a id="version_history_link"
+                       href="{{ url_for('dataset.get_version_history', dataset_id=dataset.id) }}"
+                       class="btn btn-outline-secondary btn-sm ms-2">
+                        <i data-feather="clock"></i> Version history
+                    </a>
                     {% if latest and version.version_number < latest.version_number and latest.get_doi() %}
                     <span class="text-secondary">
                         There is a newer version:
