@@ -8,7 +8,7 @@
 
 **Redacta:** Manuel Rivera Gálvez
 
-**Estado:** borrador pendiente de validación
+**Estado:** validada
 
 ## 1. Asistencia
 
