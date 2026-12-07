@@ -165,6 +165,14 @@ class DataSetVersionRepository(BaseRepository):
             .first()
         )
 
+    def get_published(self, dataset_id: int) -> list[DataSetVersion]:
+        """Return every published version, newest first; drafts never belong to public history."""
+        return (
+            self.model.query.filter_by(data_set_id=dataset_id, state=DataSetVersionState.PUBLISHED)
+            .order_by(desc(self.model.version_number))
+            .all()
+        )
+
 
 class DOIMappingRepository(BaseRepository):
     def __init__(self):
