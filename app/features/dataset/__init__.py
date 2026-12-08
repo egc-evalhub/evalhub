@@ -13,5 +13,9 @@ init_blueprint_api(api)
 
 
 def init_feature(app: Flask) -> None:
-    """Declare this feature's javascript with the framework asset registry."""
+    """Declare this feature's javascript and its command-line tools."""
     register_asset("js", "dataset.assets", subfolder="js", filename="scripts.js")
+
+    from app.features.dataset.doi_repair import dataset_dois_cli
+
+    app.cli.add_command(dataset_dois_cli)

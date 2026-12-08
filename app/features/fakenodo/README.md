@@ -7,9 +7,27 @@ uses in development and preproduction. Its API base is:
 /api/deposit/depositions
 ```
 
-The feature is registered in `features_dev` and `features_prod`. It stores its
-state in the JSON file configured by `FAKENODO_STORAGE_PATH`, defaulting to
-`instance/fakenodo/depositions.json`.
+The feature is registered in `features_dev` and `features_prod`. Its state
+(depositions and the id counter that builds every DOI) is stored according to
+`FAKENODO_STORAGE_BACKEND`:
+
+- `database` (default whenever the application has a database): one row of the
+  `fakenodo_state` table in EvalHub's own database (migration `005`). Every
+  operation locks that row, so ids are never handed out twice. The first time
+  the row is created, the counter starts above every `deposition_id` and every
+  `10.5281/zenodo.N` DOI already stored in EvalHub's tables, and the legacy JSON
+  file at `FAKENODO_STORAGE_PATH` is imported if it exists.
+- `json`: the file configured by `FAKENODO_STORAGE_PATH`, defaulting to
+  `instance/fakenodo/depositions.json`. Unit tests and a standalone Fakenodo
+  use it.
+
+The JSON file must not be used where the disk does not outlive the database.
+Render wipes the container's disk on every deploy while MariaDB keeps the
+datasets: Fakenodo then restarted at id 1 and issued DOIs and concept DOIs that
+older datasets already held, so `All versions` could open another dataset.
+Uploaded bytes are still written below `FAKENODO_FILES_PATH`; Fakenodo never
+serves them, so a new version of a deposition whose files folder was wiped
+copies only the file metadata.
 
 Development remains available without credentials. Production requires the
 shared `ZENODO_ACCESS_TOKEN` (or `FAKENODO_ACCESS_TOKEN`) on every request and
