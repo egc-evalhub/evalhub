@@ -187,8 +187,9 @@ def test_dataset_page_links_back_to_explore_and_to_the_full_download():
 
         assert driver.find_element(By.CSS_SELECTOR, 'a.btn[href="/explore"]').is_displayed()
 
-        download = driver.find_element(By.CSS_SELECTOR, 'a.btn[href^="/dataset/download/"]')
-        assert "Download all" in download.text
+        # A dataset with versions downloads the files of the version on display.
+        download = driver.find_element(By.PARTIAL_LINK_TEXT, "Download all")
+        assert "download" in download.get_attribute("href")
     finally:
         close_driver(driver)
 
@@ -240,10 +241,10 @@ def test_a_previous_version_links_to_the_latest_one():
 
         badge = WebDriverWait(driver, 15).until(EC.presence_of_element_located(VERSION_BADGE))
         assert badge.text.strip() == "Version 1"
-        notice = driver.find_element(By.ID, "dataset_version")
+        notice = driver.find_element(By.ID, "outdated_version_warning")
         assert "There is a newer version" in notice.text
 
-        notice.find_element(By.LINK_TEXT, "version 2").click()
+        notice.find_element(By.PARTIAL_LINK_TEXT, "Open latest version (2)").click()
 
         WebDriverWait(driver, 15).until(EC.url_contains(f"{VERSIONED_CONCEPT_DOI}.v2"))
         assert driver.find_element(*VERSION_BADGE).text.strip() == "Version 2"
