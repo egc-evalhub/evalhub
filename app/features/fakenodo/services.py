@@ -36,7 +36,11 @@ class FakenodoService:
 
     def __init__(self, repository: FakenodoRepository, files_path: str | Path | None = None):
         self.repository = repository
-        self.files_path = Path(files_path or repository.storage_path.parent / "files")
+        if files_path is None:
+            if repository.storage_path is None:
+                raise ValueError("files_path is required when the repository has no storage path")
+            files_path = repository.storage_path.parent / "files"
+        self.files_path = Path(files_path)
 
     def create_deposition(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -159,7 +163,13 @@ class FakenodoService:
             target_directory = self.files_path / str(new_version.id)
             try:
                 self.files_path.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(source_directory, target_directory)
+                if source_directory.is_dir():
+                    shutil.copytree(source_directory, target_directory)
+                else:
+                    # The depositions persist in the database, but the uploaded bytes live on the
+                    # container's disk, which a redeploy empties. Fakenodo never serves those bytes:
+                    # the copied file metadata (names, sizes, checksums) is what the new version needs.
+                    target_directory.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 if target_directory.exists():
                     shutil.rmtree(target_directory, ignore_errors=True)

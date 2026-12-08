@@ -19,6 +19,18 @@ def inject_config(app: Flask) -> None:
         "FAKENODO_FILES_PATH",
         os.getenv("FAKENODO_FILES_PATH", str(default_files_path)),
     )
+    # The database keeps Fakenodo's depositions and id counter next to the
+    # datasets that hold its DOIs. The instance/ folder does not survive a
+    # Render deploy, so the JSON file is only the default without a database.
+    app.config.setdefault(
+        "FAKENODO_STORAGE_BACKEND",
+        os.getenv(
+            "FAKENODO_STORAGE_BACKEND",
+            "database" if app.config.get("SQLALCHEMY_DATABASE_URI") else "json",
+        )
+        .strip()
+        .lower(),
+    )
     app.config.setdefault(
         "FAKENODO_REQUIRE_AUTH",
         app.config.get("APP_ENV") == "production" or os.getenv("FLASK_ENV", "development") == "production",

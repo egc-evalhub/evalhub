@@ -22,6 +22,20 @@ from app.features.dataset.models import (
 logger = logging.getLogger(__name__)
 
 
+class AmbiguousDOIError(LookupError):
+    """A DOI belongs to more than one dataset, so it cannot be resolved to one of them.
+
+    Picking any of them would send readers to the wrong dataset. Such duplicates come
+    from a remote service that issued a DOI twice and must be repaired in the data
+    (``flask dataset-dois check``), not hidden by an ordering.
+    """
+
+    def __init__(self, doi: str, dataset_ids):
+        self.doi = doi
+        self.dataset_ids = sorted(set(dataset_ids))
+        super().__init__(f"DOI {doi} belongs to several datasets: {self.dataset_ids}")
+
+
 class AuthorRepository(BaseRepository):
     def __init__(self):
         super().__init__(Author)
@@ -127,7 +141,26 @@ class DataSetRepository(BaseRepository):
         return self.model.query.filter(DataSet.dataset_type == dataset_type).count()
 
     def get_by_concept_doi(self, concept_doi: str) -> Optional[DataSet]:
-        return self.model.query.filter_by(concept_doi=concept_doi).first()
+        datasets = self.model.query.filter_by(concept_doi=concept_doi).order_by(self.model.id).all()
+        if len(datasets) > 1:
+            raise AmbiguousDOIError(concept_doi, [dataset.id for dataset in datasets])
+        return datasets[0] if datasets else None
+
+    def dataset_ids_using_doi(self, doi: str) -> set[int]:
+        """Ids of the datasets that hold ``doi`` as concept DOI or as the DOI of any version."""
+        session = self.model.query.session
+        concept = session.query(DataSet.id).filter(DataSet.concept_doi == doi)
+        dataset_metadata = (
+            session.query(DataSet.id)
+            .join(DSMetaData, DataSet.ds_meta_data_id == DSMetaData.id)
+            .filter(DSMetaData.dataset_doi == doi)
+        )
+        versions = (
+            session.query(DataSetVersion.data_set_id)
+            .join(DSMetaData, DataSetVersion.ds_meta_data_id == DSMetaData.id)
+            .filter(or_(DataSetVersion.version_doi == doi, DSMetaData.dataset_doi == doi))
+        )
+        return {row[0] for query in (concept, dataset_metadata, versions) for row in query.all()}
 
     def latest_synchronized(self):
         return (
@@ -151,12 +184,21 @@ class DataSetVersionRepository(BaseRepository):
         return self.model.query.filter_by(data_set_id=dataset_id).order_by(desc(self.model.version_number)).first()
 
     def get_by_doi(self, doi: str) -> Optional[DataSetVersion]:
-        return (
+        """First version of the dataset that holds ``doi``.
+
+        Versions of one dataset legitimately share a DOI (a metadata-only version keeps the
+        DOI of the previous one), but two datasets never may.
+        """
+        versions = (
             self.model.query.join(DSMetaData, DataSetVersion.ds_meta_data_id == DSMetaData.id)
             .filter(or_(DataSetVersion.version_doi == doi, DSMetaData.dataset_doi == doi))
-            .order_by(DataSetVersion.version_number)
-            .first()
+            .order_by(DataSetVersion.version_number, DataSetVersion.id)
+            .all()
         )
+        dataset_ids = {version.data_set_id for version in versions}
+        if len(dataset_ids) > 1:
+            raise AmbiguousDOIError(doi, dataset_ids)
+        return versions[0] if versions else None
 
     def get_latest_published(self, dataset_id: int) -> Optional[DataSetVersion]:
         return (

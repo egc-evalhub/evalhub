@@ -147,6 +147,20 @@ En ambos, el puerto es `80` y las variables de entorno son las siguientes (valor
 
 Al arrancar, el entrypoint espera a la base de datos y aplica las migraciones pendientes.
 
+El disco de Render es efímero: todo lo escrito fuera de la base de datos desaparece en cada despliegue. Por eso Fakenodo guarda sus deposiciones y su contador de identificadores en la tabla `fakenodo_state` de la misma MariaDB (`FAKENODO_STORAGE_BACKEND=database`, valor por defecto cuando hay base de datos configurada). Si el contador se reiniciase, Fakenodo volvería a emitir DOI y concept DOI que ya tienen datasets antiguos. La primera vez que se usa la tabla, el contador empieza por encima de cualquier `deposition_id` o DOI `10.5281/zenodo.N` que ya exista en la base de datos.
+
+#### Reparar DOI duplicados
+
+Las versiones anteriores a la migración `005` guardaban Fakenodo en `instance/fakenodo/depositions.json`, de modo que tras cada redespliegue se repetían DOI. EvalHub ya no resuelve un DOI que pertenezca a varios datasets (responde `409` en lugar de abrir uno cualquiera) y rechaza publicar un DOI que tenga otro dataset. Para corregir los datos existentes, ejecutar contra la base de datos del entorno, con las variables `MARIADB_*` de ese entorno (desde la *Shell* de Render o desde un equipo con acceso a la base de datos):
+
+```bash
+flask dataset-dois check            # lista los DOI compartidos por varios datasets
+flask dataset-dois repair           # muestra qué cambiaría, sin guardar
+flask dataset-dois repair --apply   # guarda los cambios
+```
+
+`repair` deja cada DOI en el dataset más antiguo que lo tenía y quita los DOI y los `deposition_id` de los posteriores, que conservan sus archivos y versiones y aparecen como no sincronizados. EvalHub no tiene una acción para volver a sincronizarlos: sus propietarios deben subirlos de nuevo para recibir DOI nuevos y únicos (y borrar la copia antigua si lo desean). Las deposiciones que solo existían en el antiguo fichero JSON se perdieron, así que tampoco se pueden crear versiones nuevas de los datasets publicados antes de la migración: para versionarlos también hay que subirlos de nuevo.
+
 La opción de despliegue automático no influye: los servicios basados en imagen no se vuelven a desplegar solos al publicarse una etiqueta nueva. El despliegue lo lanza el workflow.
 
 En **Settings → Deploy Hook** de cada servicio, copiar la URL del hook para el paso siguiente. Esa URL permite desplegar sin autenticación adicional: debe tratarse como un secreto.
@@ -172,4 +186,5 @@ En **Settings → Environments**, crear `preproduction` y `production`. Cada uno
 | El job de despliegue falla porque falta `RENDER_DEPLOY_HOOK_URL` | El secreto se creó en el repositorio en lugar de en el environment correspondiente. |
 | El análisis de la imagen bloquea el pipeline | Una dependencia o la imagen base tiene una vulnerabilidad CRÍTICA corregida en una versión posterior. Actualizarla, integrarla y crear una etiqueta nueva. |
 | El job «Classify the version tag» falla | La etiqueta no sigue el formato `vX.Y.Z`, o el commit etiquetado no está en la rama esperada (`trunk` para preproducción, `main` para producción). Borrar la etiqueta remota (`git push origin :refs/tags/vX.Y.Z`) y crearla sobre el commit correcto. |
+| Un DOI o el enlace `All versions` abre otro dataset, o responde `409` | Fakenodo emitió el mismo DOI a varios datasets (almacenamiento anterior a la migración `005`). Ejecutar `flask dataset-dois repair --apply` según [Reparar DOI duplicados](#reparar-doi-duplicados) y volver a publicar los datasets afectados. |
 | No aparece la cobertura en Codacy | Falta `CODACY_PROJECT_TOKEN` o el job Pytest falló antes de generar `coverage.xml`. |

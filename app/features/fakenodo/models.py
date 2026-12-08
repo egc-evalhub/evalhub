@@ -5,6 +5,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 
+from sqlalchemy.dialects.mysql import LONGTEXT
+
+from app import db
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -138,3 +142,24 @@ class Deposition:
             "version": self.version,
             "previous_version_id": self.previous_version_id,
         }
+
+
+# ---------------------------------------------------------------------------
+# Persistent storage
+# ---------------------------------------------------------------------------
+# The JSON file under instance/ lives on the container's disk, which Render
+# wipes on every deploy while MariaDB keeps EvalHub's datasets. Fakenodo then
+# started again at id 1 and handed out DOIs that older datasets already held.
+# Keeping Fakenodo's state in the same database ties both lifecycles together.
+
+
+class FakenodoState(db.Model):
+    """The whole Fakenodo document (depositions and id counter) in one row."""
+
+    __tablename__ = "fakenodo_state"
+
+    SINGLETON_ID = 1
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=False)
+    data = db.Column(db.Text().with_variant(LONGTEXT(), "mysql"), nullable=False)
+    updated_at = db.Column(db.DateTime, nullable=False)
