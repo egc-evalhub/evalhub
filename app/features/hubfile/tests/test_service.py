@@ -67,6 +67,19 @@ def test_get_path_by_hubfile_uses_working_dir_user_and_dataset(test_app, clean_d
         assert path == os.path.join(str(tmp_path), "uploads", f"user_{user.id}", f"dataset_{dataset.id}", "model.uvl")
 
 
+def test_get_path_by_hubfile_uses_the_version_folder_of_draft_files(test_app, clean_database, monkeypatch, tmp_path):
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    with test_app.app_context():
+        user, dataset, hubfile = _make_hubfile(name="model.uvl")
+        hubfile.stored_version = 2
+
+        path = HubfileService().get_path_by_hubfile(hubfile)
+
+        assert path == os.path.join(
+            str(tmp_path), "uploads", f"user_{user.id}", f"dataset_{dataset.id}", "v2", "model.uvl"
+        )
+
+
 def test_directory_for_strips_the_filename(test_app, clean_database, monkeypatch, tmp_path):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     with test_app.app_context():

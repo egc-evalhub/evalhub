@@ -1,0 +1,41 @@
+<div class="card">
+    <div class="card-body">
+
+        <h3>Evaluation statistics</h3>
+
+        <p>Total evaluation cases: <strong id="eval_total_cases">{{ stats.total_cases }}</strong></p>
+
+        {% if stats.unavailable_files %}
+            <p class="text-warning">Not counted (file unavailable): {{ stats.unavailable_files|join(", ") }}</p>
+        {% endif %}
+
+        {% if stats.total_cases %}
+            <div class="row">
+                {% for title, counts in [("By category", stats.by_category), ("By difficulty", stats.by_difficulty)] %}
+                    <div class="col-lg-6 col-12">
+                        <h5>{{ title }}</h5>
+                        <table class="table table-sm">
+                            <tbody>
+                            {% for label, count in counts.items() %}
+                                {% set percent = (100 * count / stats.total_cases)|round(1) %}
+                                <tr>
+                                    <td style="word-break: break-word">{{ label }}</td>
+                                    <td class="w-50 align-middle">
+                                        <div class="progress">
+                                            <div class="progress-bar" role="progressbar" style="width: {{ percent }}%"
+                                                 aria-label="{{ label }}" aria-valuenow="{{ percent }}"
+                                                 aria-valuemin="0" aria-valuemax="100"></div>
+                                        </div>
+                                    </td>
+                                    <td class="text-end text-nowrap">{{ count }} <small class="text-muted">({{ percent }}%)</small></td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+
+    </div>
+</div>

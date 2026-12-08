@@ -1,0 +1,32 @@
+<div class="card">
+    <div class="card-body">
+
+        <h3>Evaluation metadata</h3>
+
+        {% set meta = dataset.eval_meta_data %}
+        {% if meta %}
+            {% for label, values in [
+                ("Task", [meta.task_type.name.replace("_", " ").title()]),
+                ("Language(s)", meta.get_languages()),
+                ("Metric(s)", meta.get_evaluation_metrics()),
+                ("Categories", meta.get_categories()),
+            ] %}
+                <div class="row mb-2">
+                    <div class="col-md-4 col-12">
+                        <span class="text-secondary">{{ label }}</span>
+                    </div>
+                    <div class="col-md-8 col-12">
+                        {% for value in values %}
+                            <span class="badge bg-secondary">{{ value }}</span>
+                        {% else %}
+                            <span class="text-muted">Not specified</span>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endfor %}
+        {% else %}
+            <p class="text-muted">This dataset has no evaluation metadata.</p>
+        {% endif %}
+
+    </div>
+</div>

@@ -1,0 +1,24 @@
+{"id": "tr-001", "input": "Good morning, how are you?", "expected_output": "Buenos días, ¿cómo estás?", "category": "everyday", "difficulty": "easy"}
+{"id": "tr-002", "input": "Where is the train station?", "expected_output": "¿Dónde está la estación de tren?", "category": "everyday", "difficulty": "easy"}
+{"id": "tr-003", "input": "I would like a cup of coffee, please.", "expected_output": "Me gustaría una taza de café, por favor.", "category": "everyday", "difficulty": "easy"}
+{"id": "tr-004", "input": "My sister lives in Valencia.", "expected_output": "Mi hermana vive en Valencia.", "category": "everyday", "difficulty": "easy"}
+{"id": "tr-005", "input": "The shop closes at nine o'clock.", "expected_output": "La tienda cierra a las nueve.", "category": "everyday", "difficulty": "easy"}
+{"id": "tr-006", "input": "I have been waiting for the bus for half an hour.", "expected_output": "Llevo media hora esperando el autobús.", "category": "everyday", "difficulty": "medium"}
+{"id": "tr-007", "input": "If it rains tomorrow, we will stay at home.", "expected_output": "Si llueve mañana, nos quedaremos en casa.", "category": "everyday", "difficulty": "medium"}
+{"id": "tr-008", "input": "Could you tell me how much this jacket costs?", "expected_output": "¿Podría decirme cuánto cuesta esta chaqueta?", "category": "everyday", "difficulty": "medium"}
+{"id": "tr-009", "input": "I forgot my keys on the kitchen table.", "expected_output": "Me he dejado las llaves en la mesa de la cocina.", "category": "everyday", "difficulty": "medium"}
+{"id": "tr-010", "input": "Had I known you were coming, I would have cooked something.", "expected_output": "Si hubiera sabido que venías, habría cocinado algo.", "category": "everyday", "difficulty": "hard"}
+{"id": "tr-011", "input": "It's raining cats and dogs.", "expected_output": "Está lloviendo a cántaros.", "category": "everyday", "difficulty": "hard"}
+{"id": "tr-012", "input": "That exam was a piece of cake.", "expected_output": "Ese examen fue pan comido.", "category": "everyday", "difficulty": "hard"}
+{"id": "tr-013", "input": "Click the button to save the file.", "expected_output": "Haz clic en el botón para guardar el archivo.", "category": "technical", "difficulty": "easy"}
+{"id": "tr-014", "input": "The password must have at least eight characters.", "expected_output": "La contraseña debe tener al menos ocho caracteres.", "category": "technical", "difficulty": "easy"}
+{"id": "tr-015", "input": "Restart the computer to apply the changes.", "expected_output": "Reinicia el ordenador para aplicar los cambios.", "category": "technical", "difficulty": "easy"}
+{"id": "tr-016", "input": "The server returned an error while processing the request.", "expected_output": "El servidor devolvió un error al procesar la solicitud.", "category": "technical", "difficulty": "medium"}
+{"id": "tr-017", "input": "This function returns an empty list if there are no results.", "expected_output": "Esta función devuelve una lista vacía si no hay resultados.", "category": "technical", "difficulty": "medium"}
+{"id": "tr-018", "input": "Make a backup of the database before updating.", "expected_output": "Haz una copia de seguridad de la base de datos antes de actualizar.", "category": "technical", "difficulty": "medium"}
+{"id": "tr-019", "input": "The sensor measures temperature and relative humidity.", "expected_output": "El sensor mide la temperatura y la humedad relativa.", "category": "technical", "difficulty": "medium"}
+{"id": "tr-020", "input": "All tests must pass before the branch is merged.", "expected_output": "Todas las pruebas deben pasar antes de fusionar la rama.", "category": "technical", "difficulty": "medium"}
+{"id": "tr-021", "input": "The model was trained on a dataset that is not publicly available.", "expected_output": "El modelo se entrenó con un conjunto de datos que no está disponible públicamente.", "category": "technical", "difficulty": "hard"}
+{"id": "tr-022", "input": "A memory leak causes the process to consume more resources over time.", "expected_output": "Una fuga de memoria hace que el proceso consuma cada vez más recursos con el tiempo.", "category": "technical", "difficulty": "hard"}
+{"id": "tr-023", "input": "The cache is invalidated whenever the file is modified.", "expected_output": "La caché se invalida cada vez que se modifica el archivo.", "category": "technical", "difficulty": "hard"}
+{"id": "tr-024", "input": "Requests that exceed the rate limit are rejected.", "expected_output": "Las solicitudes que superan el límite de frecuencia se rechazan.", "category": "technical", "difficulty": "hard"}

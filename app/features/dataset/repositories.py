@@ -4,9 +4,20 @@ from typing import Optional
 
 from flask_login import current_user
 from splent_framework.repositories.BaseRepository import BaseRepository
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 
-from app.features.dataset.models import Author, DataSet, DOIMapping, DSDownloadRecord, DSMetaData, DSViewRecord
+from app.features.dataset.models import (
+    Author,
+    DataSet,
+    DataSetType,
+    DataSetVersion,
+    DataSetVersionState,
+    DOIMapping,
+    DSDownloadRecord,
+    DSMetaData,
+    DSViewRecord,
+    EvalMetaData,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +69,14 @@ class DSViewRecordRepository(BaseRepository):
         )
 
 
+class EvalMetaDataRepository(BaseRepository):
+    def __init__(self):
+        super().__init__(EvalMetaData)
+
+    def get_by_dataset(self, dataset_id: int) -> Optional[EvalMetaData]:
+        return self.model.query.filter_by(data_set_id=dataset_id).first()
+
+
 class DataSetRepository(BaseRepository):
     def __init__(self):
         super().__init__(DataSet)
@@ -85,8 +104,11 @@ class DataSetRepository(BaseRepository):
             .first()
         )
 
-    def count_synchronized_datasets(self):
-        return self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.isnot(None)).count()
+    def count_synchronized_datasets(self, dataset_type: Optional[DataSetType] = None):
+        query = self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.isnot(None))
+        if dataset_type is not None:
+            query = query.filter(DataSet.dataset_type == dataset_type)
+        return query.count()
 
     def count_unsynchronized_datasets(self):
         return self.model.query.join(DSMetaData).filter(DSMetaData.dataset_doi.is_(None)).count()
@@ -101,12 +123,53 @@ class DataSetRepository(BaseRepository):
     def count_for_user(self, user_id: int) -> int:
         return self.model.query.filter(DataSet.user_id == user_id).count()
 
+    def count_by_type(self, dataset_type: DataSetType) -> int:
+        return self.model.query.filter(DataSet.dataset_type == dataset_type).count()
+
+    def get_by_concept_doi(self, concept_doi: str) -> Optional[DataSet]:
+        return self.model.query.filter_by(concept_doi=concept_doi).first()
+
     def latest_synchronized(self):
         return (
             self.model.query.join(DSMetaData)
             .filter(DSMetaData.dataset_doi.isnot(None))
             .order_by(desc(self.model.id))
             .limit(5)
+            .all()
+        )
+
+
+class DataSetVersionRepository(BaseRepository):
+    def __init__(self):
+        super().__init__(DataSetVersion)
+
+    def get_by_number(self, dataset_id: int, version_number: int) -> Optional[DataSetVersion]:
+        return self.model.query.filter_by(data_set_id=dataset_id, version_number=version_number).first()
+
+    def get_latest(self, dataset_id: int) -> Optional[DataSetVersion]:
+        """Highest version of the dataset, draft or published."""
+        return self.model.query.filter_by(data_set_id=dataset_id).order_by(desc(self.model.version_number)).first()
+
+    def get_by_doi(self, doi: str) -> Optional[DataSetVersion]:
+        return (
+            self.model.query.join(DSMetaData, DataSetVersion.ds_meta_data_id == DSMetaData.id)
+            .filter(or_(DataSetVersion.version_doi == doi, DSMetaData.dataset_doi == doi))
+            .order_by(DataSetVersion.version_number)
+            .first()
+        )
+
+    def get_latest_published(self, dataset_id: int) -> Optional[DataSetVersion]:
+        return (
+            self.model.query.filter_by(data_set_id=dataset_id, state=DataSetVersionState.PUBLISHED)
+            .order_by(desc(self.model.version_number))
+            .first()
+        )
+
+    def get_published(self, dataset_id: int) -> list[DataSetVersion]:
+        """Return every published version, newest first; drafts never belong to public history."""
+        return (
+            self.model.query.filter_by(data_set_id=dataset_id, state=DataSetVersionState.PUBLISHED)
+            .order_by(desc(self.model.version_number))
             .all()
         )
 

@@ -24,6 +24,7 @@ __pycache__/
 # ==========================
 *.log
 app.log
+app.log.*
 deployments.log
 .coverage
 htmlcov/
@@ -42,6 +43,7 @@ entrypoint.sh
 # Temporary & test files
 # ==========================
 uploads/
+instance/
 test_file.txt
 
 # ==========================

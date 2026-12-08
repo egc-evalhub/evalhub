@@ -9,7 +9,10 @@
 name: Commits Syntax Checker
 
 on:
+  # Branches only: version tags are handled by CD_deploy.yml, which runs
+  # these checks itself as its gate.
   push:
+    branches: ['**']
 
 permissions:
   contents: read

@@ -5,6 +5,7 @@ file endpoints) as well as the ``/api/v1/datasets`` REST resource.
 """
 
 import io
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -154,7 +155,7 @@ def test_upload_dataset_rejects_a_form_that_fails_validation(test_client):
     assert "desc" in errors
 
 
-def test_temp_file_upload_rejects_anything_that_is_not_uvl(test_client, monkeypatch, tmp_path):
+def test_temp_file_upload_rejects_an_unsupported_extension(test_client, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _signup(test_client)
 
@@ -165,7 +166,7 @@ def test_temp_file_upload_rejects_anything_that_is_not_uvl(test_client, monkeypa
     )
 
     assert response.status_code == 400
-    assert response.get_json()["message"] == "No valid file"
+    assert response.get_json()["message"] == "notes.txt: unsupported file type"
 
 
 def test_temp_uvl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch, tmp_path):
@@ -189,6 +190,99 @@ def test_temp_uvl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch
     missing = test_client.post("/dataset/file/delete", json={"file": filename})
     assert missing.status_code == 404
     assert missing.get_json()["error"] == "Error: File not found"
+
+
+def test_valid_jsonl_file_can_be_uploaded_and_then_deleted(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    content = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+
+    upload = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(content), "cases.jsonl")},
+        content_type="multipart/form-data",
+    )
+
+    assert upload.status_code == 200
+    assert upload.get_json()["filename"] == "cases.jsonl"
+    assert upload.get_json()["filenames"] == ["cases.jsonl"]
+
+    deleted = test_client.post("/dataset/file/delete", json={"file": "cases.jsonl"})
+    assert deleted.status_code == 200
+
+
+def test_jsonl_with_multiple_expected_outputs_can_be_uploaded(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    content = b'{"id":"case-1","input":"Question","expected_output":["Answer","Alternative"]}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(content), "multiple-answers.jsonl")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filename"] == "multiple-answers.jsonl"
+    stored = tmp_path / "uploads" / "temp" / str(user_id) / "multiple-answers.jsonl"
+    assert stored.read_bytes() == content
+
+
+def test_multiple_jsonl_files_are_validated_and_uploaded_together(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    first = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+    second = b'{"id":"case-2","input":"Other","expected_output":"Result"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": [(io.BytesIO(first), "first.jsonl"), (io.BytesIO(second), "second.jsonl")]},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filenames"] == ["first.jsonl", "second.jsonl"]
+
+
+def test_uvl_and_jsonl_files_can_be_uploaded_together(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _signup(test_client)
+    jsonl = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={
+            "file": [
+                (io.BytesIO(b"features\n\tRoot\n"), "model.uvl"),
+                (io.BytesIO(jsonl), "cases.jsonl"),
+            ]
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["filenames"] == ["model.uvl", "cases.jsonl"]
+
+
+def test_invalid_jsonl_reports_file_and_line_without_saving_files(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    user_id = _signup(test_client)
+    valid = b'{"id":"case-1","input":"Question","expected_output":"Answer"}\n'
+    invalid = b'{"id":"case-2","input":"Other"}\n'
+
+    response = test_client.post(
+        "/dataset/file/upload",
+        data={"file": [(io.BytesIO(valid), "valid.jsonl"), (io.BytesIO(invalid), "invalid.jsonl")]},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["errors"] == ["invalid.jsonl: line 1: missing required fields: expected_output"]
+
+    with test_client.application.app_context():
+        user = UserRepository().get_by_id(user_id)
+        assert not os.path.exists(user.temp_folder())
 
 
 def test_temp_file_delete_redirects_anonymous_visitors_to_login(test_client):
@@ -231,3 +325,100 @@ def test_api_returns_a_single_dataset_or_404(test_client):
     missing = test_client.get(f"/api/v1/datasets/{dataset_id + 999}")
     assert missing.status_code == 404
     assert missing.get_json()["message"] == "DataSet not found"
+
+
+class _FakeZenodo:
+    """Stands in for ZenodoService so the upload route never calls the network."""
+
+    uploaded = []
+
+    def create_new_deposition(self, dataset):
+        return {"id": 4242, "conceptrecid": 1}
+
+    def upload_file(self, deposition_id, file_path, filename=None, content_type=None):
+        self.uploaded.append(filename)
+
+    def publish_deposition(self, deposition_id):
+        return {"doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
+
+    def get_deposition(self, deposition_id):
+        return {
+            "submitted": True,
+            "doi": "10.5281/zenodo.4242",
+            "conceptdoi": "10.5281/zenodo.1",
+        }
+
+
+def test_a_dataset_can_be_uploaded_end_to_end_over_http(test_client, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    _FakeZenodo.uploaded = []
+    monkeypatch.setattr("app.features.zenodo.services.ZenodoService", _FakeZenodo)
+    user_id = _signup(test_client)
+
+    staged = test_client.post(
+        "/dataset/file/upload",
+        data={"file": (io.BytesIO(b"features\n\tRoot\n"), "model.uvl")},
+        content_type="multipart/form-data",
+    )
+    assert staged.status_code == 200
+
+    response = test_client.post(
+        "/dataset/upload",
+        data={
+            "title": "Uploaded over HTTP",
+            "desc": "Created by the regression test",
+            "publication_type": PublicationType.NONE.value,
+            "tags": "uvl,test",
+            "feature_models-0-uvl_filename": staged.get_json()["filename"],
+            # The upload page always posts every per-file field, empty or not.
+            "feature_models-0-title": "A model",
+            "feature_models-0-desc": "Its description",
+            "feature_models-0-publication_type": PublicationType.NONE.value,
+            "feature_models-0-publication_doi": "",
+            "feature_models-0-tags": "",
+            "feature_models-0-version": "1.5",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "status": "ok",
+        "message": "Dataset saved locally and published successfully.",
+    }
+    with test_client.application.app_context():
+        (dataset,) = DataSetRepository().model.query.filter_by(user_id=user_id).all()
+        assert dataset.ds_meta_data.title == "Uploaded over HTTP"
+        assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
+        assert dataset.concept_doi == "10.5281/zenodo.1"
+        assert dataset.feature_models[0].fm_meta_data.uvl_version == "1.5"
+        assert [file.name for file in dataset.files()] == ["model.uvl"]
+    assert _FakeZenodo.uploaded == ["model.uvl"]
+    assert (tmp_path / "uploads" / f"user_{user_id}" / "dataset_1" / "model.uvl").exists()
+
+
+def test_dataset_download_serves_a_zip_and_records_it_once_per_cookie(test_client, monkeypatch, tmp_path):
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    user_id = _signup(test_client)
+    with test_client.application.app_context():
+        dataset_id = _make_dataset(user_id, doi="10.1234/downloadable").id
+    folder = tmp_path / "uploads" / f"user_{user_id}" / f"dataset_{dataset_id}"
+    folder.mkdir(parents=True)
+    (folder / "file1.uvl").write_text("features\n\tRoot\n")
+
+    first = test_client.get(f"/dataset/download/{dataset_id}")
+    second = test_client.get(f"/dataset/download/{dataset_id}")
+
+    assert first.status_code == 200
+    assert first.mimetype == "application/zip"
+    assert "attachment" in first.headers["Content-Disposition"]
+    assert "download_cookie" in first.headers.get("Set-Cookie", "")
+    assert second.status_code == 200
+    from app.features.dataset.models import DSDownloadRecord
+
+    with test_client.application.app_context():
+        assert DSDownloadRecord.query.filter_by(dataset_id=dataset_id).count() == 1
+
+
+def test_dataset_download_returns_404_for_an_unknown_dataset(test_client):
+    assert test_client.get("/dataset/download/9999").status_code == 404

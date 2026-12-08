@@ -13,10 +13,24 @@
     .option-button:last-child {
         margin-bottom: 0;
     }
+
+    .version-manager-file {
+        border: 1px solid var(--bs-border-color);
+        border-radius: .375rem;
+        padding: .75rem;
+    }
 </style>
 {% endblock %}
 
 {% block content %}
+{# Version shown: the one its DOI names (#23), or the current one. The eval includes also use `files`. #}
+{% set version = version or dataset.current_version() %}
+{% set version_meta = version.ds_meta_data if version else dataset.ds_meta_data %}
+{% set files = version.files if version else dataset.files() %}
+{% set latest = dataset.latest_published_version() %}
+{% set latest_version = dataset.latest_version() %}
+{% set draft_version = latest_version if latest_version and latest_version.is_draft() else none %}
+{% set is_owner = current_user.is_authenticated and current_user.id == dataset.user_id %}
 
 <div class="row mb-3">
 
@@ -27,7 +41,125 @@
         </a>
     </div>
 
+    {% if is_owner and version %}
+    <div class="col-6 text-end">
+        {% if version.is_draft() %}
+        <span class="badge bg-warning text-dark fs-6">
+            <i data-feather="edit-3"></i> Editing version {{ version.version_number }} draft
+        </span>
+        {% elif latest and version.id == latest.id %}
+            {% if draft_version %}
+            <a id="continue_version_draft"
+               href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=draft_version.version_number) }}"
+               class="btn btn-warning btn-sm">
+                <i data-feather="edit-3"></i> Continue version {{ draft_version.version_number }} draft
+            </a>
+            {% else %}
+            <button id="create_version_button" type="button" class="btn btn-success btn-sm"
+                    data-bs-toggle="modal" data-bs-target="#createVersionModal">
+                <i data-feather="plus-circle"></i> Create new major version
+            </button>
+            {% endif %}
+        {% endif %}
+    </div>
+    {% endif %}
+
 </div>
+
+{% if is_owner and version and version.is_draft() %}
+<div id="version_manager"
+     class="card border-warning mb-3"
+     data-dataset-id="{{ dataset.id }}"
+     data-version-number="{{ version.version_number }}">
+    <div class="card-header bg-warning-subtle d-flex justify-content-between align-items-center gap-3">
+        <div>
+            <h2 class="h5 mb-1">Manage version {{ version.version_number }} draft</h2>
+            <span class="text-secondary">Change its files before publishing. Published versions remain unchanged.</span>
+        </div>
+        <button id="publish_version_button" type="button" class="btn btn-success flex-shrink-0">
+            <i data-feather="upload-cloud"></i> Publish version {{ version.version_number }}
+        </button>
+    </div>
+    <div class="card-body">
+        <div id="version_manager_message" class="alert d-none" role="alert"></div>
+
+        <h3 class="h6">Current draft files</h3>
+        <div class="d-grid gap-2 mb-4">
+            {% for file in files %}
+            <div class="version-manager-file d-flex justify-content-between align-items-center gap-3"
+                 data-managed-file="{{ file.id }}">
+                <div>
+                    <strong>{{ file.name }}</strong>
+                    <span class="text-secondary d-block">{{ file.get_formatted_size() }}</span>
+                </div>
+                <div class="d-flex gap-2">
+                    <label class="btn btn-outline-primary btn-sm mb-0" for="replace_version_file_{{ file.id }}">
+                        <i data-feather="refresh-cw"></i> Replace
+                    </label>
+                    <input id="replace_version_file_{{ file.id }}" class="d-none" type="file"
+                           accept="{{ '.jsonl' if file.is_jsonl() else '.uvl' }}"
+                           data-version-file-replace data-file-id="{{ file.id }}">
+                    <button type="button" class="btn btn-outline-danger btn-sm"
+                            data-version-file-remove data-file-id="{{ file.id }}" data-file-name="{{ file.name }}">
+                        <i data-feather="trash-2"></i> Remove
+                    </button>
+                </div>
+            </div>
+            {% else %}
+            <p class="text-secondary mb-0">This draft has no files yet.</p>
+            {% endfor %}
+        </div>
+
+        <form id="add_version_file_form" class="row g-2 align-items-end">
+            <div class="col-md-7">
+                <label for="add_version_file" class="form-label">Add another file</label>
+                <input id="add_version_file" name="file" class="form-control" type="file"
+                       accept="{{ '.jsonl' if dataset.is_eval() else '.uvl' }}" required>
+            </div>
+            {% if dataset.is_eval() %}
+            <div class="col-md-3">
+                <label for="add_version_file_split" class="form-label">Split</label>
+                <select id="add_version_file_split" name="split" class="form-select">
+                    <option value="train">Train</option>
+                    <option value="validation">Validation</option>
+                    <option value="test" selected>Test</option>
+                </select>
+            </div>
+            {% endif %}
+            <div class="col-md-2 d-grid">
+                <button type="submit" class="btn btn-primary">
+                    <i data-feather="plus"></i> Add file
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+{% if is_owner and version and version.is_published() and latest and version.id == latest.id and not draft_version %}
+<div class="modal fade" id="createVersionModal" tabindex="-1" aria-labelledby="createVersionModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <form id="create_version_form" class="modal-content"
+              data-dataset-id="{{ dataset.id }}" data-base-version="{{ version.version_number }}">
+            <div class="modal-header">
+                <h2 class="modal-title h5" id="createVersionModalLabel">Create version {{ version.version_number + 1 }}</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p>The new draft starts with copies of this version's metadata and files.</p>
+                <label for="version_changelog_input" class="form-label">What changes in this version?</label>
+                <textarea id="version_changelog_input" name="changelog" class="form-control" rows="3"
+                          maxlength="1000" required></textarea>
+                <div id="create_version_error" class="alert alert-danger d-none mt-3 mb-0" role="alert"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-success">Create draft</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 <div class="row">
 
@@ -36,12 +168,78 @@
         <div class="card">
             <div class="card-body">
                 <div class="d-flex align-items-center justify-content-between">
-                    <h1><b>{{ dataset.ds_meta_data.title }}</b></h1>
+                    <h1><b>{{ version_meta.title }}</b></h1>
                     <div>
                         <span class="badge bg-secondary">{{ dataset.get_cleaned_publication_type() }}</span>
                     </div>
                 </div>
                 <p class="text-secondary">{{ dataset.created_at.strftime('%B %d, %Y at %I:%M %p') }}</p>
+                {% if version %}
+                <p id="dataset_version">
+                    <span class="badge bg-info">Version {{ version.version_number }}</span>
+                    {% if version.is_draft() %}
+                    <span id="draft_version_badge" class="badge bg-warning text-dark">Draft</span>
+                    {% elif latest and version.id == latest.id %}
+                    <span id="latest_version_badge" class="badge bg-primary">Latest version</span>
+                    {% endif %}
+                    <a id="version_history_link"
+                       href="{{ url_for('dataset.get_version_history', dataset_id=dataset.id) }}"
+                       class="btn btn-outline-secondary btn-sm ms-2">
+                        <i data-feather="clock"></i> Version history
+                    </a>
+                </p>
+                {% if latest and version.version_number < latest.version_number %}
+                {% set latest_url = url_for('dataset.subdomain_index', doi=latest.get_doi()) if latest.get_doi() else url_for('dataset.view_version', dataset_id=dataset.id, version_number=latest.version_number) %}
+                <div id="outdated_version_warning" class="alert alert-warning" role="alert">
+                    You are viewing an older version of this dataset. There is a newer version:
+                    <a href="{{ latest_url }}"
+                       class="alert-link">Open latest version ({{ latest.version_number }})</a>.
+                </div>
+                {% endif %}
+                {% endif %}
+
+                {% if version %}
+                <div class="row mb-2">
+                    <div class="col-md-4 col-12 text-secondary">{{ 'Created' if version.is_draft() else 'Published' }}</div>
+                    <div class="col-md-8 col-12" id="version_published_at">
+                        {% set published_at = version.published_at or version.created_at %}
+                        <time datetime="{{ published_at.isoformat() }}">
+                            {{ published_at.strftime('%B %d, %Y at %H:%M') }}
+                        </time>
+                    </div>
+                </div>
+
+                <div class="row mb-4">
+                    <div class="col-md-4 col-12 text-secondary">Changes</div>
+                    <div class="col-md-8 col-12" id="version_changelog">
+                        {{ version.changelog or ('Initial publication' if version.version_number == 1 else 'No change description provided.') }}
+                    </div>
+                </div>
+
+                <nav id="version_navigation" class="d-flex justify-content-between align-items-center mb-4"
+                     aria-label="Dataset version navigation">
+                    <div>
+                        {% if previous_version %}
+                        <a id="previous_version_link" class="btn btn-outline-primary btn-sm"
+                           href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=previous_version.version_number) }}">
+                            <i data-feather="arrow-left"></i> Previous version ({{ previous_version.version_number }})
+                        </a>
+                        {% endif %}
+                    </div>
+                    <a id="return_to_version_history" class="btn btn-outline-secondary btn-sm"
+                       href="{{ url_for('dataset.get_version_history', dataset_id=dataset.id) }}">
+                        Version history
+                    </a>
+                    <div>
+                        {% if next_version %}
+                        <a id="next_version_link" class="btn btn-outline-primary btn-sm"
+                           href="{{ url_for('dataset.view_version', dataset_id=dataset.id, version_number=next_version.version_number) }}">
+                            Next version ({{ next_version.version_number }}) <i data-feather="arrow-right"></i>
+                        </a>
+                        {% endif %}
+                    </div>
+                </nav>
+                {% endif %}
 
                 <div class="row mb-4">
 
@@ -51,7 +249,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        <p class="card-text">{{ dataset.ds_meta_data.description }}</p>
+                        <p class="card-text">{{ version_meta.description }}</p>
                     </div>
 
                 </div>
@@ -77,7 +275,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        {% for author in dataset.ds_meta_data.authors %}
+                        {% for author in version_meta.authors %}
                         <p class="p-0 m-0">
                             {{ author.name }}
                             {% if author.affiliation %}
@@ -93,7 +291,7 @@
 
                 </div>
 
-                {% if dataset.ds_meta_data.publication_doi %}
+                {% if version_meta.publication_doi %}
                 <div class="row mb-2">
                     <div class="col-md-4 col-12">
                         <span class="text-secondary">
@@ -101,14 +299,15 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        <a href="{{ dataset.ds_meta_data.publication_doi }}">
-                            {{ dataset.ds_meta_data.publication_doi }}
+                        <a href="{{ version_meta.publication_doi }}">
+                            {{ version_meta.publication_doi }}
                         </a>
                     </div>
                 </div>
                 {% endif %}
 
-                {% if dataset.ds_meta_data.dataset_doi and dataset.ds_meta_data.deposition_id %}
+                {% set deposition_url = version.get_zenodo_url() if version else dataset.get_zenodo_url() %}
+                {% if deposition_url %}
                 <div class="row mb-2">
 
                         <div class="col-md-4 col-12">
@@ -117,29 +316,15 @@
                             </span>
                         </div>
 
-                        {% if FLASK_ENV == 'production' %}
-                            <div class="col-md-8 col-12">
-                                <a href="https://zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}" target="_blank">
-                                    https://zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}
-                                </a>
-                            </div>
-                        {% elif FLASK_ENV == 'development' %}
-                            <div class="col-md-8 col-12">
-                                <a href="https://sandbox.zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}" target="_blank">
-                                    https://sandbox.zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}
-                                </a>
-                            </div>
-                        {% else %}
-                            <div class="col-md-8 col-12">
-                                <a href="https://zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}" target="_blank">
-                                    https://sandbox.zenodo.org/records/{{ dataset.ds_meta_data.deposition_id }}
-                                </a>
-                            </div>
-                        {% endif %}
+                        <div class="col-md-8 col-12">
+                            <a href="{{ deposition_url }}" target="_blank">
+                                {{ deposition_url }}
+                            </a>
+                        </div>
 
                 </div>
                 {% endif %}
-                {% if dataset.ds_meta_data.tags %}
+                {% if version_meta.tags %}
                 <div class="row mb-2">
 
                     <div class="col-md-4 col-12">
@@ -148,7 +333,7 @@
                         </span>
                     </div>
                     <div class="col-md-8 col-12">
-                        {% for tag in dataset.ds_meta_data.tags.split(',') %}
+                        {% for tag in version_meta.tags.split(',') %}
                         <span class="badge bg-secondary">{{ tag.strip() }}</span>
                         {% endfor %}
                     </div>
@@ -160,11 +345,12 @@
 
             </div>
 
-            {% if dataset.ds_meta_data.dataset_doi %}
+            {% set doi_url = version.get_uvlhub_doi() if version else dataset.get_uvlhub_doi() %}
+            {% if doi_url %}
             <div class="card-body" style="padding-top: 0px">
 
                 <div id="dataset_doi_uvlhub" style="display: none">
-                    {{ dataset.get_uvlhub_doi() }}
+                    {{ doi_url }}
                 </div>
 
                 <button type="button" class="btn doi_button btn-sm" onclick="copyText('dataset_doi_uvlhub')">
@@ -173,18 +359,42 @@
                         <b>DOI</b>
                     </span>
                     <span class="doi_text">
-                        {{ dataset.get_uvlhub_doi() }}
+                        {{ doi_url }}
                     </span>
                 </button>
                 
                 <div id="dataset_doi_uvlhub" style="display: none">
-                    {{ dataset.get_uvlhub_doi() }}
+                    {{ doi_url }}
                 </div>
-                
+
+                {% set concept_url = dataset.get_concept_uvlhub_doi() %}
+                {% if concept_url and concept_url != doi_url %}
+                <div id="dataset_concept_doi_uvlhub" style="display: none">
+                    {{ concept_url }}
+                </div>
+
+                <button type="button" class="btn doi_button btn-sm" onclick="copyText('dataset_concept_doi_uvlhub')"
+                    title="Cites all versions and always opens the latest one">
+                    <span class="button_doi_id">
+                        <i data-feather="clipboard" class="center-button-icon" style="cursor: pointer"></i>
+                        <b>All versions</b>
+                    </span>
+                    <span class="doi_text">
+                        {{ concept_url }}
+                    </span>
+                </button>
+                {% endif %}
+
             </div>
             {% endif %}
 
         </div>
+
+        {% if dataset.is_eval() %}
+            {% include "dataset/_eval_metadata.html" %}
+            {% include "dataset/_eval_stats.html" %}
+            {% include "dataset/_eval_preview.html" %}
+        {% endif %}
 
         <div class="card">
 
@@ -233,6 +443,9 @@
 
     <div class="col-xl-4 col-lg-12 col-md-12 col-sm-12">
 
+        {% if dataset.is_eval() %}
+        {% include "dataset/_eval_files.html" %}
+        {% else %}
         <div class="list-group">
 
             <div class="list-group-item">
@@ -240,7 +453,7 @@
                 <div class="row">
                     <div class="col-12 d-flex justify-content-between align-items-center">
                         <h4 style="margin-bottom: 0px">UVL models</h4>
-                        <h4 style="margin-bottom: 0px;"><span class="badge bg-dark">{{ dataset.get_files_count() }}</span></h4>
+                        <h4 style="margin-bottom: 0px;"><span class="badge bg-dark">{{ files|length }}</span></h4>
                     </div>
                 </div>
                 
@@ -248,8 +461,7 @@
             </div>
             
 
-            {% for feature_model in dataset.feature_models %}
-                {% for file in feature_model.files %}
+            {% for file in files %}
                     <div class="list-group-item">
                         
                         <div class="row">
@@ -260,6 +472,8 @@
                                         <i data-feather="file"></i> {{ file.name }}
                                         <br>
                                         <small class="text-muted">({{ file.get_formatted_size() }})</small>
+                                        <br>
+                                        <small class="text-muted file-checksum">Checksum: {{ file.checksum }}</small>
                                     </div>
                                     <div class="col-2">
                                         <div id="check_{{ file.id }}">
@@ -275,6 +489,7 @@
                                     <i data-feather="eye"></i> View
                                 </button>
 
+                                {% if file.is_uvl() %}
                                 <div class="btn-group" role="group">
                                     <button id="btnGroupDrop{{ file.id }}" type="button" class="btn btn-outline-primary btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" style=" border-radius: 5px;">
                                         <i data-feather="check"></i> Check
@@ -316,21 +531,27 @@
                                         </li>
                                     </ul>
                                 </div>
-                                
-                                
+                                {% else %}
+                                <a href="{{ url_for('hubfile.download_file', file_id=file.id) }}" class="btn btn-primary btn-sm" style="border-radius: 5px;">
+                                    <i data-feather="download"></i> Download
+                                </a>
+                                {% endif %}
 
                             </div>
                         </div>
                     </div>
-                {% endfor %}
             {% endfor %}
         </div>
-        
+        {% endif %}
         
     
+        {% if version %}
+        <a href="{{ url_for('dataset.download_version', dataset_id=dataset.id, version_number=version.version_number) }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
+        {% else %}
         <a href="/dataset/download/{{ dataset.id }}" class="btn btn-primary mt-3" style="border-radius: 5px;">
+        {% endif %}
             <i data-feather="download" class="center-button-icon"></i>
-            Download all ({{ dataset.get_file_total_size_for_human() }})
+            Download all ({{ version.get_file_total_size_for_human() if version else dataset.get_file_total_size_for_human() }})
         </a>
     </div>
     

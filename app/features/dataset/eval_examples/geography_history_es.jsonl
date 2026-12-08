@@ -1,0 +1,30 @@
+{"id": "geo-001", "input": "¿Cuál es la capital de España?", "expected_output": "Madrid", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-002", "input": "¿Qué cordillera separa España de Francia?", "expected_output": "Los Pirineos", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-003", "input": "¿En qué archipiélago se encuentra la isla de Tenerife?", "expected_output": "Canarias", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-004", "input": "¿Qué río pasa por la ciudad de Sevilla?", "expected_output": "El Guadalquivir", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-005", "input": "¿Cuál es la capital de la comunidad autónoma de Galicia?", "expected_output": "Santiago de Compostela", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-006", "input": "¿Cuál es el pico más alto de España?", "expected_output": "El Teide", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-007", "input": "¿Cuál es el pico más alto de la península ibérica?", "expected_output": "El Mulhacén", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-008", "input": "¿En qué mar desemboca el río Ebro?", "expected_output": "En el mar Mediterráneo", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-009", "input": "¿Cuántas comunidades autónomas tiene España?", "expected_output": "17", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-010", "input": "¿Cómo se llama el estrecho que separa la península ibérica de África?", "expected_output": "El estrecho de Gibraltar", "category": "geografía", "difficulty": "easy"}
+{"id": "geo-011", "input": "¿Cuál es la isla más grande de las Islas Baleares?", "expected_output": "Mallorca", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-012", "input": "¿Cuál es el río más largo que discurre íntegramente por España?", "expected_output": "El Ebro", "category": "geografía", "difficulty": "hard"}
+{"id": "geo-013", "input": "¿En qué provincia se encuentra la mayor parte del Parque Nacional de Doñana?", "expected_output": "Huelva", "category": "geografía", "difficulty": "hard"}
+{"id": "geo-014", "input": "¿Cuáles son las dos ciudades autónomas españolas del norte de África? Indícalas en orden alfabético.", "expected_output": "Ceuta y Melilla", "category": "geografía", "difficulty": "medium"}
+{"id": "geo-015", "input": "¿Cuál es la capital de la comunidad autónoma de Extremadura?", "expected_output": "Mérida", "category": "geografía", "difficulty": "hard"}
+{"id": "geo-016", "input": "¿En qué año llegó Cristóbal Colón a América por primera vez?", "expected_output": "1492", "category": "historia", "difficulty": "easy"}
+{"id": "geo-017", "input": "¿En qué año comenzó la Guerra Civil española?", "expected_output": "1936", "category": "historia", "difficulty": "easy"}
+{"id": "geo-018", "input": "¿En qué año se aprobó en referéndum la actual Constitución española?", "expected_output": "1978", "category": "historia", "difficulty": "easy"}
+{"id": "geo-019", "input": "¿Qué reyes son conocidos como los Reyes Católicos?", "expected_output": "Isabel I de Castilla y Fernando II de Aragón", "category": "historia", "difficulty": "medium"}
+{"id": "geo-020", "input": "¿En qué ciudad se promulgó la Constitución de 1812?", "expected_output": "Cádiz", "category": "historia", "difficulty": "medium"}
+{"id": "geo-021", "input": "¿Qué último reino musulmán de la península ibérica fue conquistado en 1492?", "expected_output": "El reino nazarí de Granada", "category": "historia", "difficulty": "medium"}
+{"id": "geo-022", "input": "¿En qué año ingresó España en la Comunidad Económica Europea?", "expected_output": "1986", "category": "historia", "difficulty": "medium"}
+{"id": "geo-023", "input": "¿En qué año tuvo lugar la batalla de las Navas de Tolosa?", "expected_output": "1212", "category": "historia", "difficulty": "hard"}
+{"id": "geo-024", "input": "¿Quién fue el primer presidente del Gobierno elegido tras las elecciones democráticas de 1977?", "expected_output": "Adolfo Suárez", "category": "historia", "difficulty": "medium"}
+{"id": "geo-025", "input": "¿En qué año se firmó el Tratado de Tordesillas entre Castilla y Portugal?", "expected_output": "1494", "category": "historia", "difficulty": "hard"}
+{"id": "geo-026", "input": "¿Qué tratado de 1713 cedió Gibraltar a Gran Bretaña?", "expected_output": "El Tratado de Utrecht", "category": "historia", "difficulty": "hard"}
+{"id": "geo-027", "input": "¿Qué navegante completó la primera vuelta al mundo en 1522 tras la muerte de Magallanes?", "expected_output": "Juan Sebastián Elcano", "category": "historia", "difficulty": "medium"}
+{"id": "geo-028", "input": "¿Qué rey sucedió a Francisco Franco como jefe del Estado en 1975?", "expected_output": "Juan Carlos I", "category": "historia", "difficulty": "easy"}
+{"id": "geo-029", "input": "¿En qué año se proclamó la Primera República española?", "expected_output": "1873", "category": "historia", "difficulty": "hard"}
+{"id": "geo-030", "input": "¿En qué ciudad se celebraron los Juegos Olímpicos de verano de 1992 organizados por España?", "expected_output": "Barcelona", "category": "historia", "difficulty": "medium"}

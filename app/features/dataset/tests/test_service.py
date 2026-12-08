@@ -218,3 +218,208 @@ def test_build_download_archive_yields_an_empty_zip_when_nothing_was_uploaded(
         with ZipFile(os.path.join(tmp_dir, zip_name)) as archive:
             assert archive.namelist() == []
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ── upload_dataset orchestration (regression baseline for the UVL flow) ─────────
+
+
+class _FakeField:
+    def __init__(self, data):
+        self.data = data
+
+
+class _FakeFeatureModelForm:
+    def __init__(self, filename):
+        self.uvl_filename = _FakeField(filename)
+
+    def get_fmmetadata(self):
+        return {
+            "uvl_filename": self.uvl_filename.data,
+            "title": "Model",
+            "description": "A model",
+            "publication_type": PublicationType.NONE,
+            "publication_doi": None,
+            "tags": "uvl",
+            "uvl_version": "1.0",
+        }
+
+    def get_authors(self):
+        return []
+
+
+class _FakeDataSetForm:
+    def __init__(self, *filenames):
+        self.feature_models = [_FakeFeatureModelForm(name) for name in filenames]
+
+    def get_dsmetadata(self):
+        return {
+            "title": "Uploaded dataset",
+            "description": "Uploaded through the form",
+            "publication_type": PublicationType.NONE,
+            "publication_doi": None,
+            "dataset_doi": None,
+            "tags": "uvl",
+        }
+
+    def get_authors(self):
+        return []
+
+    def is_eval(self):
+        return False
+
+
+class _FakeZenodo:
+    """Stands in for ZenodoService; the class attributes script each scenario."""
+
+    deposition = {"id": 4242, "conceptrecid": 1}
+    published = {"submitted": True, "doi": "10.5281/zenodo.4242", "conceptdoi": "10.5281/zenodo.1"}
+    fail_upload = False
+    uploaded = []
+
+    def create_new_deposition(self, dataset):
+        if isinstance(self.deposition, Exception):
+            raise self.deposition
+        return self.deposition
+
+    def upload_file(self, deposition_id, file_path, filename=None, content_type=None):
+        if self.fail_upload:
+            raise Exception("upload failed")
+        self.uploaded.append(filename)
+
+    def publish_deposition(self, deposition_id):
+        return self.published
+
+    def get_deposition(self, deposition_id):
+        return self.published
+
+
+@pytest.fixture
+def upload_env(test_app, clean_database, monkeypatch, tmp_path):
+    """A user with a profile, a clean working dir and a scriptable Zenodo."""
+    from app import db
+    from app.features.auth.services import AuthenticationService
+    from app.features.profile.models import UserProfile
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    _FakeZenodo.deposition = {"id": 4242, "conceptrecid": 1}
+    _FakeZenodo.published = {
+        "submitted": True,
+        "doi": "10.5281/zenodo.4242",
+        "conceptdoi": "10.5281/zenodo.1",
+    }
+    _FakeZenodo.fail_upload = False
+    _FakeZenodo.uploaded = []
+    monkeypatch.setattr("app.features.zenodo.services.ZenodoService", _FakeZenodo)
+
+    with test_app.app_context():
+        owner = _make_user("owner@example.com")
+        db.session.add(UserProfile(user_id=owner.id, name="Ada", surname="Lovelace", affiliation="Uni"))
+        db.session.commit()
+        monkeypatch.setattr(AuthenticationService, "get_authenticated_user", lambda self: owner)
+        yield owner, tmp_path
+
+
+def _stage(owner, *filenames):
+    service = DataSetService()
+    for name in filenames:
+        assert service.save_temp_uvl(_uvl_upload(name), owner)["status"] == "ok"
+    return service
+
+
+def test_upload_dataset_persists_moves_and_publishes_the_files(upload_env):
+    owner, tmp_path = upload_env
+    service = _stage(owner, "a.uvl", "b.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl", "b.uvl"), owner)
+
+    assert result["status"] == "ok" and result["code"] == 200
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    assert dataset.ds_meta_data.deposition_id == 4242
+    assert dataset.ds_meta_data.dataset_doi == "10.5281/zenodo.4242"
+    assert dataset.concept_doi == "10.5281/zenodo.1"
+    assert dataset.latest_published_version().version_number == 1
+    assert dataset.latest_published_version().version_doi == "10.5281/zenodo.4242"
+    assert sorted(_FakeZenodo.uploaded) == ["a.uvl", "b.uvl"]
+    final_dir = tmp_path / "uploads" / f"user_{owner.id}" / f"dataset_{dataset.id}"
+    assert sorted(os.listdir(final_dir)) == ["a.uvl", "b.uvl"]
+    assert not os.path.isdir(owner.temp_folder())
+
+
+def test_upload_dataset_records_a_hubfile_with_size_and_checksum(upload_env):
+    owner, _ = upload_env
+    service = _stage(owner, "a.uvl")
+
+    service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    (hubfile,) = [file for fm in dataset.feature_models for file in fm.files]
+    assert hubfile.name == "a.uvl"
+    assert hubfile.size == len(b"features\n\tRoot\n")
+    assert len(hubfile.checksum) == 32
+
+
+def test_upload_dataset_keeps_the_local_dataset_when_publishing_fails(upload_env):
+    owner, _ = upload_env
+    _FakeZenodo.fail_upload = True
+    service = _stage(owner, "a.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+
+    assert result["status"] == "partial" and result["code"] == 200
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    assert dataset.ds_meta_data.deposition_id == 4242
+    assert dataset.ds_meta_data.dataset_doi is None
+    assert dataset.latest_version().is_draft()
+
+
+def test_upload_dataset_keeps_the_local_dataset_when_the_deposition_cannot_be_created(upload_env):
+    owner, _ = upload_env
+    _FakeZenodo.deposition = Exception("zenodo is down")
+    service = _stage(owner, "a.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+
+    assert result["status"] == "partial" and result["code"] == 200
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    assert dataset.ds_meta_data.deposition_id is None
+    assert dataset.ds_meta_data.dataset_doi is None
+    assert _FakeZenodo.uploaded == []
+
+
+def test_upload_dataset_reports_partial_when_remote_response_has_no_id(upload_env):
+    owner, _ = upload_env
+    _FakeZenodo.deposition = {"conceptrecid": None}
+    service = _stage(owner, "a.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("a.uvl"), owner)
+
+    assert result["status"] == "partial" and result["code"] == 200
+    dataset = DataSetRepository().model.query.filter_by(user_id=owner.id).one()
+    assert dataset.ds_meta_data.deposition_id is None
+    assert dataset.ds_meta_data.dataset_doi is None
+    assert _FakeZenodo.uploaded == []
+
+
+def test_upload_dataset_rejects_a_form_that_names_a_file_that_was_never_uploaded(upload_env):
+    owner, _ = upload_env
+    service = _stage(owner, "a.uvl")
+
+    result = service.upload_dataset(_FakeDataSetForm("missing.uvl"), owner)
+
+    assert result["status"] == "error" and result["code"] == 400
+    assert DataSetRepository().model.query.filter_by(user_id=owner.id).count() == 0
+
+
+def test_feature_model_form_reads_the_uvl_version_sent_by_the_upload_page(test_app, clean_database):
+    """The upload page posts ``feature_models-<n>-version``; it used to post ``uvl_version`` and was lost."""
+    from werkzeug.datastructures import MultiDict
+
+    from app.features.dataset.forms import DataSetForm
+
+    with test_app.test_request_context("/dataset/upload", method="POST"):
+        form = DataSetForm(
+            formdata=MultiDict({"feature_models-0-uvl_filename": "a.uvl", "feature_models-0-version": "1.5"}),
+            meta={"csrf": False},
+        )
+        assert form.feature_models[0].get_fmmetadata()["uvl_version"] == "1.5"

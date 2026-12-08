@@ -3,7 +3,8 @@
 #
 # Browser end-to-end tests. They are the slowest checks, so they run when a
 # delivery is merged into main, on ci/** branches that change the pipeline
-# itself, and on demand from the Actions tab.
+# itself, on demand from the Actions tab, and as a gate of the Delivery and
+# Deployment workflow for main.
 # The app runs on the runner against a seeded MariaDB, and Chrome runs in a
 # Selenium container that reaches it through host.docker.internal.
 #
@@ -14,12 +15,13 @@ on:
   push:
     branches: [main, 'ci/**']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-selenium-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

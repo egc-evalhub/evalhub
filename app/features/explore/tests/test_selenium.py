@@ -15,6 +15,8 @@ Typing "file7" still issues five requests, but the superseded ones are
 cancelled and the page settles on the result of the full query.
 """
 
+from urllib.parse import urlencode
+
 import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
@@ -26,14 +28,25 @@ from tests.selenium_support import close_driver, get_host_for_selenium_testing, 
 pytestmark = pytest.mark.e2e
 
 # Seeded development data. Every seeded dataset is synchronized, so all of
-# them are searchable.
-SEEDED_DATASET_TITLES = {
+# them are searchable: the four UVL samples and the EvalHub evaluation
+# datasets of the seeders of #11.
+SEEDED_UVL_TITLES = {
     "Sample dataset 1",
     "Sample dataset 2",
     "Sample dataset 3",
     "Sample dataset 4",
 }
+SEEDED_EVAL_TITLES = {
+    "Spanish Geography and History QA",
+    "Product Review Sentiment (Spanish and English)",
+    "English to Spanish Translation",
+    "Spanish Short News Summarization",
+    "Science Multiple Choice",
+}
+SEEDED_DATASET_TITLES = SEEDED_UVL_TITLES | SEEDED_EVAL_TITLES
 SEEDED_DATASET_COUNT = len(SEEDED_DATASET_TITLES)
+# The only seeded evaluation dataset whose task is question answering.
+SEEDED_QA_TITLE = "Spanish Geography and History QA"
 
 # "file7.uvl" is the only seeded UVL file whose name contains "file7", and it
 # belongs to "Sample dataset 3", so this query matches exactly one dataset.
@@ -69,6 +82,23 @@ def open_explore(driver, host, query=""):
     suffix = f"?query={query}" if query else ""
     driver.get(f"{host}/explore{suffix}")
     WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "query")))
+
+
+def open_shared_search(driver, host, params):
+    driver.get(f"{host}/explore?{urlencode(params, doseq=True)}")
+    WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "query")))
+
+
+def field_value(driver, element_id):
+    return driver.find_element(By.ID, element_id).get_attribute("value")
+
+
+def checked_sorting(driver):
+    return driver.find_element(By.CSS_SELECTOR, 'input[name="sorting"]:checked').get_attribute("value")
+
+
+def selected_tags(driver):
+    return [option.get_attribute("value") for option in Select(driver.find_element(By.ID, "tags")).all_selected_options]
 
 
 def test_explore_page_offers_the_whole_search_form():
@@ -195,10 +225,10 @@ def test_filtering_by_a_publication_type_nobody_uses_empties_the_result_list():
         publication_type.select_by_value("book")
         wait_for_results(driver, 0)
 
-        # Every seeded dataset is a data management plan.
+        # Every seeded UVL dataset is a data management plan (the evaluation ones are "other").
         publication_type.select_by_value("datamanagementplan")
-        cards = wait_for_results(driver, SEEDED_DATASET_COUNT)
-        assert card_titles(cards) == SEEDED_DATASET_TITLES
+        cards = wait_for_results(driver, len(SEEDED_UVL_TITLES))
+        assert card_titles(cards) == SEEDED_UVL_TITLES
     finally:
         close_driver(driver)
 
@@ -230,5 +260,111 @@ def test_a_result_card_links_to_the_dataset_and_to_its_download():
 
         download_link = card.find_element(By.CSS_SELECTOR, 'a[href^="/dataset/download/"]')
         assert "Download" in download_link.text
+    finally:
+        close_driver(driver)
+
+
+def test_a_shared_url_restores_every_common_filter():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_shared_search(
+            driver,
+            host,
+            {
+                "query": "Description",
+                "dataset_type": "uvl",
+                "publication_type": "datamanagementplan",
+                "sorting": "oldest",
+                "author": "0000-0000-0000-0002",
+                "date_from": "2000-01-01",
+                "date_to": "2099-12-31",
+                "tags": ["tag1", "tag2"],
+            },
+        )
+
+        cards = wait_for_results(driver, 1)
+        assert card_titles(cards) == {NARROWING_QUERY_TITLE}
+
+        assert field_value(driver, "query") == "Description"
+        assert field_value(driver, "dataset_type") == "uvl"
+        assert field_value(driver, "publication_type") == "datamanagementplan"
+        assert field_value(driver, "author") == "0000-0000-0000-0002"
+        assert field_value(driver, "date_from") == "2000-01-01"
+        assert field_value(driver, "date_to") == "2099-12-31"
+        assert checked_sorting(driver) == "oldest"
+        assert selected_tags(driver) == ["tag1", "tag2"]
+        # Evaluation filters do not apply to UVL datasets.
+        assert not driver.find_element(By.ID, "task").is_displayed()
+    finally:
+        close_driver(driver)
+
+
+def test_a_shared_url_restores_the_evaluation_filters():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_shared_search(driver, host, {"dataset_type": "eval", "task": "question_answering"})
+
+        cards = wait_for_results(driver, 1)
+        assert card_titles(cards) == {SEEDED_QA_TITLE}
+
+        assert field_value(driver, "dataset_type") == "eval"
+        assert field_value(driver, "task") == "question_answering"
+        assert driver.find_element(By.ID, "task").is_displayed()
+    finally:
+        close_driver(driver)
+
+
+def test_the_url_of_a_search_reproduces_it():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_explore(driver, host)
+        wait_for_results(driver, SEEDED_DATASET_COUNT)
+
+        driver.find_element(By.ID, "author").send_keys("Affiliation 3")
+        driver.find_element(By.CSS_SELECTOR, 'input[name="sorting"][value="oldest"]').click()
+        wait_for_results(driver, 1)
+        shared_url = driver.current_url
+
+        driver.get(f"{host}/explore")
+        wait_for_results(driver, SEEDED_DATASET_COUNT)
+        driver.get(shared_url)
+
+        cards = wait_for_results(driver, 1)
+        assert card_titles(cards) == {NARROWING_QUERY_TITLE}
+        assert field_value(driver, "author") == "Affiliation 3"
+        assert checked_sorting(driver) == "oldest"
+    finally:
+        close_driver(driver)
+
+
+def test_invalid_url_parameters_fall_back_to_the_default_filters():
+    driver = initialize_driver()
+    try:
+        host = get_host_for_selenium_testing()
+        open_shared_search(
+            driver,
+            host,
+            {
+                "sorting": "sideways",
+                "dataset_type": "spreadsheet",
+                "publication_type": "nope",
+                "task": "dancing",
+                "date_from": "not-a-date",
+                "tags": "nope",
+            },
+        )
+
+        cards = wait_for_results(driver, SEEDED_DATASET_COUNT)
+        assert card_titles(cards) == SEEDED_DATASET_TITLES
+
+        assert checked_sorting(driver) == "newest"
+        assert field_value(driver, "dataset_type") == "any"
+        assert field_value(driver, "publication_type") == "any"
+        assert field_value(driver, "task") == "any"
+        assert field_value(driver, "date_from") == ""
+        assert selected_tags(driver) == []
     finally:
         close_driver(driver)

@@ -48,10 +48,21 @@
                         <div class="col-12">
                             <div class="mb-3">
                                 <label class="form-label" for="query">
-                                    Search for datasets by title, description, authors, tags, UVL files...
+                                    Search for datasets by title, description, authors, tags, UVL files, metrics...
                                 </label>
                                 <input class="form-control" id="query" name="query" required="" type="text"
                                        value="" autofocus>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="dataset_type">Dataset type</label>
+                                <select class="form-control" id="dataset_type" name="dataset_type">
+                                    <option value="any">Any</option>
+                                    <option value="uvl">UVL models</option>
+                                    <option value="eval">LLM evaluation</option>
+                                </select>
                             </div>
                         </div>
 
@@ -84,6 +95,94 @@
                                 </select>
                             </div>
 
+                        </div>
+
+                    </div>
+
+                    <div class="row" id="eval-filters">
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="task">Evaluation task</label>
+                                <select class="form-control" id="task" name="task">
+                                    <option value="any">Any</option>
+                                    {% for task_type in eval_task_types %}
+                                        <option value="{{ task_type.value }}">{{ task_type.value.replace('_', ' ') | capitalize }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="language">Language</label>
+                                <select class="form-control" id="language" name="language">
+                                    <option value="any">Any</option>
+                                    {% for value in eval_values.languages %}
+                                        <option value="{{ value }}">{{ value }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="metric">Metric</label>
+                                <select class="form-control" id="metric" name="metric">
+                                    <option value="any">Any</option>
+                                    {% for value in eval_values.metrics %}
+                                        <option value="{{ value }}">{{ value }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="category">Category</label>
+                                <select class="form-control" id="category" name="category">
+                                    <option value="any">Any</option>
+                                    {% for value in eval_values.categories %}
+                                        <option value="{{ value }}">{{ value }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <div class="row">
+
+                        <div class="col-12">
+                            <div class="mb-3">
+                                <label class="form-label" for="author">Filter by author (name, affiliation or ORCID)</label>
+                                <input class="form-control" id="author" name="author" type="text" autocomplete="off">
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="date_from">Published from</label>
+                                <input class="form-control" id="date_from" name="date_from" type="date">
+                            </div>
+                        </div>
+
+                        <div class="col-lg-6">
+                            <div class="mb-3">
+                                <label class="form-label" for="date_to">Published until</label>
+                                <input class="form-control" id="date_to" name="date_to" type="date">
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <div class="mb-3">
+                                <label class="form-label" for="tags">Filter by tags (hold Ctrl or Cmd to select several)</label>
+                                <select class="form-control" id="tags" name="tags" multiple size="5">
+                                    {% for tag in available_tags %}
+                                        <option value="{{ tag }}">{{ tag }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
                         </div>
 
                     </div>

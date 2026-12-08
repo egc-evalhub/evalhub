@@ -1,0 +1,417 @@
+#
+# EvalHub - Delivery and Deployment
+#
+# Continuous delivery (GitHub Container Registry, ghcr.io) and continuous
+# deployment (Render), driven only by version tags (decision PROP-004). Plain
+# pushes to any branch, trunk and main included, build and deploy nothing:
+# they only run the CI workflows. The CI workflows are reused here as gates:
+# if any of them fails, no image is built, pushed or deployed. Team policy
+# DEC-003 has no pull requests, so the block happens here, in the pipeline,
+# instead of on merges.
+#
+# | Tag              | Tagged commit must be in | Gate                                            | Image tags pushed                      | Deploy        |
+# |------------------|--------------------------|-------------------------------------------------|----------------------------------------|---------------|
+# | vX.Y.Z, Y/Z > 0  | origin/trunk             | lint + pytest                                   | X.Y.Z, preproduction, sha-<short>      | preproduction |
+# | vX.0.0           | origin/main              | lint + pytest + selenium + locust + branch flow | X.Y.Z, production, latest, sha-<short> | production    |
+# | anything else    | -                        | the pipeline fails                              | none                                   | none          |
+#
+# X marks a delivery (merged into main); Y and Z mark integrations in trunk.
+#
+# Release procedure:
+#   preproduction: integrate the work in trunk, then tag a trunk commit
+#     git switch trunk && git pull
+#     git tag v2.1.0 && git push origin v2.1.0
+#   production: merge trunk into main, then tag a main commit
+#     git switch main && git pull && git merge --no-ff trunk && git push origin main
+#     git tag v3.0.0 && git push origin v3.0.0
+#
+# Every image is scanned with Trivy before it is pushed: a CRITICAL
+# vulnerability with a known fix stops the pipeline. Render deploys the
+# immutable X.Y.Z tag through the service deploy hook (imgURL), so what runs
+# is exactly what was scanned. The preproduction and production tags move to
+# the last image deployed to each environment.
+# workflow_dispatch re-runs the pipeline only when it is started on a tag
+# ref; on a branch the classify job fails. Setup: docs/despliegue/cd-render.md.
+#
+# Images go to ghcr.io/<owner>/<repo> (lowercased) and are pushed with the
+# built-in GITHUB_TOKEN, so no external registry account or secret is needed.
+# After the first publish, an organisation owner must make the package public
+# once: Render pulls the image without credentials.
+#
+
+name: Delivery and Deployment
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Runs for the same ref queue instead of cancelling: a deploy must never be
+# interrupted midway.
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # -------------------------------------------------------------- classify --
+  # Decides the target environment from the tag and checks that the tagged
+  # commit belongs to the branch that environment is fed from.
+  classify:
+    name: Classify the version tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      environment: ${{ steps.classify.outputs.environment }}
+      version: ${{ steps.classify.outputs.version }}
+
+    steps:
+      # fetch-depth 0 also fetches every branch as origin/<branch>.
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Classify the tag and check its branch
+        id: classify
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Deployments only run on version tags vX.Y.Z; '$GITHUB_REF_NAME' is a $GITHUB_REF_TYPE."
+            exit 1
+          fi
+          tag="$GITHUB_REF_NAME"
+          # Leading zeros are rejected too: they are not valid SemVer and the
+          # image tag computed by metadata-action would not match the version.
+          if [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            patch="${BASH_REMATCH[3]}"
+          fi
+          if [ -z "${major:-}" ] || [[ "$tag" =~ (^v|\.)0[0-9] ]]; then
+            echo "::error::Tag '$tag' is not a version tag vX.Y.Z (digits only, no leading zeros, e.g. v2.1.0 or v3.0.0). Nothing is deployed."
+            exit 1
+          fi
+          version="$major.$minor.$patch"
+          if [ "$minor" = "0" ] && [ "$patch" = "0" ]; then
+            environment=production
+            branch=main
+          else
+            environment=preproduction
+            branch=trunk
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"; then
+            echo "::error::Tag '$tag' deploys to $environment, so it must point to a commit contained in '$branch', but $GITHUB_SHA is not in origin/$branch."
+            exit 1
+          fi
+          echo "environment=$environment" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Tag \`$tag\` (commit in \`$branch\`) deploys version \`$version\` to **$environment**." >> "$GITHUB_STEP_SUMMARY"
+
+  # ------------------------------------------------------------------ gate --
+  lint:
+    name: Gate / lint
+    needs: classify
+    uses: ./.github/workflows/CI_lint.yml
+    permissions:
+      contents: read
+
+  pytest:
+    name: Gate / pytest
+    needs: classify
+    uses: ./.github/workflows/CI_pytest.yml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  selenium:
+    name: Gate / selenium
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
+    uses: ./.github/workflows/CI_selenium.yml
+    permissions:
+      contents: read
+
+  locust:
+    name: Gate / locust
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
+    uses: ./.github/workflows/CI_locust.yml
+    permissions:
+      contents: read
+
+  branch-flow:
+    name: Gate / branch flow
+    needs: classify
+    if: needs.classify.outputs.environment == 'production'
+    uses: ./.github/workflows/CI_branch_flow.yml
+    permissions:
+      contents: read
+
+  # ------------------------------------------------- build, scan and push --
+  build:
+    name: Build, scan and push the image
+    needs: [classify, lint, pytest, selenium, locust, branch-flow]
+    # Any failed gate stops the pipeline here. selenium, locust and branch-flow
+    # are skipped for preproduction, but for production all three must have
+    # succeeded.
+    if: >-
+      ${{ !cancelled()
+      && needs.classify.result == 'success'
+      && needs.lint.result == 'success'
+      && needs.pytest.result == 'success'
+      && (needs.classify.outputs.environment == 'preproduction'
+          || (needs.classify.outputs.environment == 'production'
+              && needs.selenium.result == 'success'
+              && needs.locust.result == 'success'
+              && needs.branch-flow.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    outputs:
+      image: ${{ steps.image.outputs.ref }}
+
+    steps:
+      # GHCR requires lowercase names, and the repository may contain capitals.
+      # ref is the immutable version tag Render deploys; metadata-action pushes
+      # the same X.Y.Z tag through type=semver.
+      - name: Compute the image name
+        id: image
+        env:
+          VERSION: ${{ needs.classify.outputs.version }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "ref=$IMAGE:$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # latest=false: only production tags move latest, set explicitly below.
+      # type=semver strips the leading v (v2.1.0 -> 2.1.0). The raw
+      # environment tag (preproduction or production) is the moving tag the
+      # Render services point to. The generated OCI labels include
+      # org.opencontainers.image.source, which links the package to this
+      # repository.
+      - name: Compute image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-,format=short
+            type=raw,value=${{ needs.classify.outputs.environment }}
+            type=raw,value=latest,enable=${{ needs.classify.outputs.environment == 'production' }}
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the image for scanning
+        id: build-scan
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/images/Dockerfile.render
+          load: true
+          push: false
+          tags: evalhub:scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Blocking security gate: a CRITICAL vulnerability with a known fix
+      # fails the job, so the image is never pushed nor deployed.
+      - name: Scan the image (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: evalhub:scan
+          scanners: vuln,secret
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Generate the image SARIF report
+        if: always() && steps.build-scan.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: evalhub:scan
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '0'
+
+      - name: Upload the image report to GitHub code scanning
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      # Same Dockerfile and context: every layer comes from the cache, so this
+      # pushes the image that was just scanned.
+      - name: Push the image to GitHub Container Registry
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/images/Dockerfile.render
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write the job summary
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "## Image published"
+            echo "Deployable reference: \`$IMAGE\`"
+            echo
+            echo "Tags:"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- deploy --
+  # The explicit result checks matter: without a status function GitHub adds an
+  # implicit success() over the whole chain, and the skipped Selenium, Locust
+  # and Branch Flow gates of a preproduction run would skip this job too.
+  deploy-preproduction:
+    name: Deploy to preproduction
+    needs: [classify, build]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'preproduction' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: preproduction
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Trigger the Render deploy
+        id: deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          VERSION: ${{ needs.classify.outputs.version }}
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the preproduction environment."
+            exit 1
+          fi
+          encoded=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$IMAGE")
+          curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
+          echo
+          echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Preproduction deploy requested"
+            echo "Version: \`$VERSION\`"
+            echo "Image: \`$IMAGE\`"
+            echo "URL: ${APP_URL:-not set}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Render answers the hook at once and deploys in the background, keeping
+      # the previous version online until the new one is healthy. This only
+      # confirms that the service answers HTTP 200; the deployed version is
+      # shown in the Render dashboard.
+      - name: Smoke check
+        env:
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::Variable RENDER_APP_URL is not set in the preproduction environment; smoke check skipped."
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$APP_URL" || true)
+            echo "Attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Smoke check passed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::$APP_URL did not answer HTTP 200 within 10 minutes."
+          exit 1
+
+  deploy-production:
+    name: Deploy to production
+    needs: [classify, build]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success'
+      && needs.classify.outputs.environment == 'production' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Trigger the Render deploy
+        id: deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          VERSION: ${{ needs.classify.outputs.version }}
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set in the production environment."
+            exit 1
+          fi
+          encoded=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$IMAGE")
+          curl -fsS -X POST "${HOOK}&imgURL=${encoded}"
+          echo
+          echo "url=$APP_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Production deploy requested"
+            echo "Version: \`$VERSION\`"
+            echo "Image: \`$IMAGE\`"
+            echo "URL: ${APP_URL:-not set}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke check
+        env:
+          APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::Variable RENDER_APP_URL is not set in the production environment; smoke check skipped."
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$APP_URL" || true)
+            echo "Attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Smoke check passed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::$APP_URL did not answer HTTP 200 within 10 minutes."
+          exit 1

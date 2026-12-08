@@ -14,7 +14,6 @@ import pytest
 from app import db
 from app.features.auth.models import User
 from app.features.dataset.models import Author, DataSet, DSMetaData, PublicationType
-from app.features.featuremodel.models import FeatureModel, FMMetaData
 from app.features.zenodo.services import ZenodoService
 
 pytestmark = pytest.mark.service
@@ -55,22 +54,6 @@ def _create_dataset(email, publication_type=PublicationType.NONE, tags=None, aut
     return dataset
 
 
-def _create_feature_model(dataset, uvl_filename):
-    fm_meta_data = FMMetaData(
-        uvl_filename=uvl_filename,
-        title="Sample model",
-        description="A sample feature model",
-        publication_type=PublicationType.NONE,
-    )
-    db.session.add(fm_meta_data)
-    db.session.commit()
-
-    feature_model = FeatureModel(data_set_id=dataset.id, fm_meta_data_id=fm_meta_data.id)
-    db.session.add(feature_model)
-    db.session.commit()
-    return feature_model
-
-
 # --------------------------------------------------------------------------
 # test_connection / get_all_depositions
 # --------------------------------------------------------------------------
@@ -87,6 +70,7 @@ def test_test_connection_is_true_on_200_and_targets_the_api_url(test_app):
             service.ZENODO_API_URL,
             params=service.params,
             headers=service.headers,
+            timeout=service.timeout,
         )
 
 
@@ -140,7 +124,7 @@ def test_create_new_deposition_builds_a_dataset_payload(test_app, clean_database
         # publication_type "none" means the deposition is a plain dataset, so the key is omitted.
         assert metadata["upload_type"] == "dataset"
         assert "publication_type" not in metadata
-        assert metadata["keywords"] == ["uvlhub"]
+        assert metadata["keywords"] == ["evalhub"]
         assert metadata["access_right"] == "open"
         assert metadata["license"] == "CC-BY-4.0"
         assert metadata["creators"] == [{"name": "Jane Doe"}]
@@ -166,7 +150,7 @@ def test_create_new_deposition_builds_a_publication_payload_with_tags_and_author
         metadata = requests_mock.post.call_args[1]["json"]["metadata"]
         assert metadata["upload_type"] == "publication"
         assert metadata["publication_type"] == "article"
-        assert metadata["keywords"] == ["spl", "uvl", "uvlhub"]
+        assert metadata["keywords"] == ["spl", "uvl", "evalhub"]
         # affiliation/orcid are only emitted when the author actually has them.
         assert metadata["creators"] == [
             {"name": "Jane Doe", "affiliation": "Uni", "orcid": "0000-0001"},
@@ -190,59 +174,53 @@ def test_create_new_deposition_raises_when_zenodo_rejects_it(test_app, clean_dat
 # --------------------------------------------------------------------------
 
 
-def test_upload_file_posts_the_uvl_file_to_the_deposition(test_app, clean_database, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("filename", "content", "content_type"),
+    [
+        ("model.uvl", b"features\n    Root\n", None),
+        ("cases.jsonl", b'{"id":"1","input":"Q","expected_output":"A"}\n', "application/json"),
+    ],
+)
+def test_upload_file_posts_any_dataset_file_to_the_deposition(test_app, tmp_path, filename, content, content_type):
     with test_app.app_context():
-        dataset = _create_dataset("upload@example.com")
-        feature_model = _create_feature_model(dataset, "model.uvl")
-        user = db.session.get(User, dataset.user_id)
-
-        file_dir = tmp_path / f"user_{user.id}" / f"dataset_{dataset.id}"
-        file_dir.mkdir(parents=True)
-        (file_dir / "model.uvl").write_text("features\n    Root\n")
-
-        monkeypatch.setattr("app.features.zenodo.services.uploads_folder_name", lambda: str(tmp_path))
+        file_path = tmp_path / filename
+        file_path.write_bytes(content)
         service = ZenodoService()
 
         sent = {}
 
-        def _capture_post(url, params=None, data=None, files=None):
-            sent["content"] = files["file"].read()
-            return _response(201, {"id": 99, "filename": "model.uvl"})
+        def _capture_post(url, params=None, data=None, files=None, timeout=None):
+            sent["content"] = files["file"][1].read()
+            return _response(201, {"id": 99, "filename": filename})
 
         with patch("app.features.zenodo.services.requests") as requests_mock:
             requests_mock.post.side_effect = _capture_post
-            result = service.upload_file(dataset, 42, feature_model, user=user)
+            result = service.upload_file(42, file_path, content_type=content_type)
 
-        assert result == {"id": 99, "filename": "model.uvl"}
+        assert result == {"id": 99, "filename": filename}
         url, kwargs = requests_mock.post.call_args[0][0], requests_mock.post.call_args[1]
         assert url == f"{service.ZENODO_API_URL}/42/files"
         assert kwargs["params"] == service.params
-        assert kwargs["data"] == {"name": "model.uvl"}
-        assert sent["content"] == b"features\n    Root\n"
+        assert kwargs["data"] == {"name": filename}
+        assert kwargs["timeout"] == service.timeout
+        assert sent["content"] == content
         # The file handle is managed by the service and closed once the upload returns.
-        assert kwargs["files"]["file"].closed
+        assert kwargs["files"]["file"][1].closed
 
 
-def test_upload_file_raises_when_zenodo_rejects_the_upload(test_app, clean_database, tmp_path, monkeypatch):
+def test_upload_file_raises_when_zenodo_rejects_the_upload(test_app, tmp_path):
     with test_app.app_context():
-        dataset = _create_dataset("upload-fail@example.com")
-        feature_model = _create_feature_model(dataset, "model.uvl")
-        user = db.session.get(User, dataset.user_id)
-
-        file_dir = tmp_path / f"user_{user.id}" / f"dataset_{dataset.id}"
-        file_dir.mkdir(parents=True)
-        (file_dir / "model.uvl").write_text("features\n")
-
-        monkeypatch.setattr("app.features.zenodo.services.uploads_folder_name", lambda: str(tmp_path))
+        file_path = tmp_path / "model.uvl"
+        file_path.write_text("features\n")
         service = ZenodoService()
 
         with patch("app.features.zenodo.services.requests") as requests_mock:
             requests_mock.post.return_value = _response(413, {"message": "too large"})
-            with pytest.raises(Exception, match="Failed to upload files"):
-                service.upload_file(dataset, 42, feature_model, user=user)
+            with pytest.raises(Exception, match="Failed to upload file"):
+                service.upload_file(42, file_path)
 
         # The file handle is not leaked when the upload is rejected.
-        assert requests_mock.post.call_args[1]["files"]["file"].closed
+        assert requests_mock.post.call_args[1]["files"]["file"][1].closed
 
 
 # --------------------------------------------------------------------------
@@ -261,6 +239,7 @@ def test_publish_deposition_calls_the_publish_action(test_app):
             f"{service.ZENODO_API_URL}/11/actions/publish",
             params=service.params,
             headers=service.headers,
+            timeout=service.timeout,
         )
 
 
@@ -285,6 +264,7 @@ def test_get_deposition_requests_the_deposition_url(test_app):
             f"{service.ZENODO_API_URL}/11",
             params=service.params,
             headers=service.headers,
+            timeout=service.timeout,
         )
 
 
@@ -338,6 +318,7 @@ def test_full_connection_creates_uploads_and_deletes_the_deposition(test_app, tm
         requests_mock.delete.assert_called_once_with(
             f"{service.ZENODO_API_URL}/55",
             params=service.params,
+            timeout=service.timeout,
         )
         # The temporary probe file is cleaned up on the happy path.
         assert not os.path.exists(str(tmp_path / "test_file.txt"))
@@ -376,6 +357,7 @@ def test_full_connection_reports_a_failed_upload_but_still_deletes_the_depositio
         requests_mock.delete.assert_called_once_with(
             f"{service.ZENODO_API_URL}/66",
             params=service.params,
+            timeout=service.timeout,
         )
 
 
@@ -393,3 +375,72 @@ def test_full_connection_reports_a_failed_cleanup_delete(test_app, tmp_path, mon
         assert body["success"] is False
         assert any("delete" in message and "500" in message for message in body["messages"])
         assert not os.path.exists(str(tmp_path / "test_file.txt"))
+
+
+# --------------------------------------------------------------------------
+# new versions (#22): newversion / update_metadata / delete_file
+# --------------------------------------------------------------------------
+
+
+def test_new_version_returns_the_id_of_the_latest_draft(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(
+                201, {"id": 11, "links": {"latest_draft": f"{service.ZENODO_API_URL}/12"}}
+            )
+            assert service.new_version(11) == 12
+
+        requests_mock.post.assert_called_once_with(
+            f"{service.ZENODO_API_URL}/11/actions/newversion",
+            params=service.params,
+            headers=service.headers,
+            timeout=service.timeout,
+        )
+
+
+def test_new_version_accepts_the_draft_that_fakenodo_returns(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(201, {"id": 12, "links": {}})
+            assert service.new_version(11) == 12
+
+
+def test_new_version_raises_on_error_status_or_without_a_draft_link(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.post.return_value = _response(400)
+            with pytest.raises(Exception, match="Failed to create a new version"):
+                service.new_version(11)
+            requests_mock.post.return_value = _response(201, {"id": 11, "links": {}})
+            with pytest.raises(Exception, match="has no draft id"):
+                service.new_version(11)
+
+
+def test_update_metadata_puts_the_metadata(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.put.return_value = _response(200, {"id": 12})
+            assert service.update_metadata(12, {"title": "T", "version": "2.0"}) == {"id": 12}
+            requests_mock.put.return_value = _response(400)
+            with pytest.raises(Exception, match="Failed to update the metadata"):
+                service.update_metadata(12, {})
+
+        assert requests_mock.put.call_args_list[0][0][0] == f"{service.ZENODO_API_URL}/12"
+        assert requests_mock.put.call_args_list[0][1]["json"] == {"metadata": {"title": "T", "version": "2.0"}}
+
+
+def test_delete_file_deletes_it_from_the_draft(test_app):
+    with test_app.app_context():
+        service = ZenodoService()
+        with patch("app.features.zenodo.services.requests") as requests_mock:
+            requests_mock.delete.return_value = _response(204)
+            service.delete_file(12, "abc")
+            requests_mock.delete.return_value = _response(404)
+            with pytest.raises(Exception, match="Failed to delete file abc"):
+                service.delete_file(12, "abc")
+
+        assert requests_mock.delete.call_args_list[0][0][0] == f"{service.ZENODO_API_URL}/12/files/abc"
