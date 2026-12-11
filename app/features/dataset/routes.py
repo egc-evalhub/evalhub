@@ -15,6 +15,7 @@ from flask_login import current_user, login_required
 
 from app.features.dataset import dataset_bp
 from app.features.dataset.forms import DataSetForm
+from app.features.dataset.repositories import AmbiguousDOIError
 from app.features.dataset.services import (
     DataSetService,
     DataSetVersionService,
@@ -137,7 +138,13 @@ def subdomain_index(doi):
     if new_doi:
         return redirect(url_for("dataset.subdomain_index", doi=new_doi), code=302)
 
-    resolved = doi_resolution_service.resolve(doi)
+    try:
+        resolved = doi_resolution_service.resolve(doi)
+    except AmbiguousDOIError as exc:
+        # Never guess: any choice could open someone else's dataset. Repair the data
+        # with ``flask dataset-dois check`` instead.
+        logger.error("Cannot resolve DOI: %s", exc)
+        abort(409, description=f"DOI {doi} is assigned to more than one dataset.")
     if resolved is None:
         abort(404)
 

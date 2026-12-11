@@ -28,6 +28,7 @@ from app.features.dataset.models import (
     EvalMetaData,
 )
 from app.features.dataset.repositories import (
+    AmbiguousDOIError,
     AuthorRepository,
     DataSetRepository,
     DataSetVersionRepository,
@@ -403,10 +404,11 @@ class DataSetService(BaseService):
             if not deposition_doi:
                 raise Exception("the published deposition did not return a DOI")
 
+            version_service = DataSetVersionService()
+            version_service.ensure_dois_available(dataset, deposition_doi, concept_doi)
             self.update_dsmetadata(dataset.ds_meta_data_id, dataset_doi=deposition_doi)
             if concept_doi:
                 self.update(dataset.id, concept_doi=concept_doi)
-            version_service = DataSetVersionService()
             version_service.mark_published(version_service.repository.get_by_number(dataset.id, 1), deposition_doi)
 
         except Exception as exc:
@@ -497,10 +499,35 @@ class DraftVersionError(Exception):
         self.code = code
 
 
+class DOIConflictError(DraftVersionError):
+    """The remote service returned a DOI that another dataset already holds."""
+
+    def __init__(self, doi: str, dataset_ids):
+        self.doi = doi
+        self.dataset_ids = sorted(set(dataset_ids))
+        super().__init__(
+            f"The remote service returned DOI {doi}, which already belongs to dataset(s) {self.dataset_ids}. "
+            "Nothing was saved locally.",
+            409,
+        )
+
+
 class DataSetVersionService(BaseService):
     def __init__(self):
         super().__init__(DataSetVersionRepository())
         self.hubfile_repository = HubfileRepository()
+
+    def ensure_dois_available(self, dataset: DataSet, *dois: Optional[str]) -> None:
+        """Refuse DOIs that another dataset already holds, as concept DOI or version DOI.
+
+        A DOI names exactly one dataset. Saving a duplicate would make the DOI, and the
+        ``All versions`` link built from the concept DOI, open the wrong dataset.
+        """
+        dataset_repository = DataSetRepository()
+        for doi in dict.fromkeys(doi for doi in dois if doi):
+            others = dataset_repository.dataset_ids_using_doi(doi) - {dataset.id}
+            if others:
+                raise DOIConflictError(doi, others)
 
     def create_draft(
         self, dataset: DataSet, user, base_version_number: int, changelog: Optional[str] = None
@@ -837,6 +864,12 @@ class VersionPublicationService(BaseService):
                 "It is still a draft, so you can try again.",
                 502,
             ) from exc
+        # The concept DOI the dataset already holds is the one that counts (see mark_published).
+        try:
+            self.version_service.ensure_dois_available(dataset, doi, dataset.concept_doi or concept_doi)
+        except DOIConflictError as exc:
+            logger.error("Publishing version %s of dataset %s: %s", version_number, dataset.id, exc)
+            raise VersionPublicationError(str(exc), 409) from exc
         self.version_service.mark_published(draft, doi, concept_doi)
         return draft
 
@@ -1021,6 +1054,10 @@ class DOIResolutionService(BaseService):
         self.dataset_repository = DataSetRepository()
 
     def resolve(self, doi: str) -> Optional[ResolvedDOI]:
+        """Raises ``AmbiguousDOIError`` when ``doi`` belongs to more than one dataset."""
+        owners = self.dataset_repository.dataset_ids_using_doi(doi)
+        if len(owners) > 1:
+            raise AmbiguousDOIError(doi, owners)
         version = self.repository.get_by_doi(doi)
         if version is not None:
             return ResolvedDOI(version.data_set, version, False)
